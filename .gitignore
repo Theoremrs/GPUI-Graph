@@ -1,0 +1,9 @@
+/target/
+.DS_Store
+.env
+.env.*
+/machines*.json
+/readings*.json
+/live*.json
+/local/
+/captures/

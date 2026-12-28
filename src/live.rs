@@ -1,0 +1,367 @@
+//! A fleet read from a local file that something else keeps up to date.
+//!
+//! The file holds readings with the time each was taken, so ages are always real: when nothing
+//! refreshes it, its readings turn old and stop supporting any verdict. A field the source did not
+//! report stays missing here too.
+
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+use serde_json::Value;
+
+use crate::collect::{Agent, Host, Report};
+use crate::telemetry::{
+    FRESH_FOR_S, Fleet, Job, Kind, Link, Machine, Memory, Origin, Reading, Run, RunState,
+    seconds_of_day,
+};
+
+/// Seconds between points of a history, and how many points it has: the last 15 minutes.
+const STEP_S: u64 = 15;
+const STEPS: u64 = 60;
+/// A machine that has not answered for this long counts as offline.
+const OFFLINE_AFTER_S: u64 = 600;
+
+/// Names and titles come back unchanged on nearly every read, so each distinct one is kept once
+/// for the life of the process instead of being copied into every refresh.
+fn keep(text: &str) -> &'static str {
+    static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = kept.get(text) {
+        return known;
+    }
+    let text: &'static str = Box::leak(text.to_string().into_boxed_str());
+    kept.insert(text);
+    text
+}
+
+struct Sample {
+    at: u64,
+    cpu: Option<f32>,
+    available: Option<f32>,
+    disk: Option<f32>,
+}
+
+struct LiveMachine {
+    id: &'static str,
+    name: &'static str,
+    kind: Kind,
+    system: &'static str,
+    cores: u16,
+    total: f32,
+    /// Oldest first.
+    samples: Vec<Sample>,
+    /// Why the last attempt to read it failed.
+    trouble: Option<&'static str>,
+}
+
+struct LiveRun {
+    run: Run,
+    active_at: Option<u64>,
+    /// Memory in GB and percent of the machine's CPU, with the time they were read.
+    used: Option<(u64, f32, f32)>,
+}
+
+pub struct Snapshot {
+    from: &'static str,
+    machines: Vec<LiveMachine>,
+    runs: Vec<LiveRun>,
+}
+
+impl Snapshot {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let root: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        let machines = list(&root, "machines")?
+            .iter()
+            .map(parse_machine)
+            .collect::<Result<Vec<_>, _>>()?;
+        let runs = list(&root, "runs")?
+            .iter()
+            .map(parse_run)
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(stray) = runs
+            .iter()
+            .find(|live| machines.iter().all(|m| m.id != live.run.machine))
+        {
+            return Err(format!("run `{}` names no known machine", stray.run.id));
+        }
+        Ok(Self {
+            from: text_of(&root, "source")?,
+            machines,
+            runs,
+        })
+    }
+
+    /// Machines nobody has asked yet.
+    pub fn of(hosts: &[Host]) -> Self {
+        let machines = hosts
+            .iter()
+            .map(|host| LiveMachine {
+                id: keep(&host.name),
+                name: keep(&host.name),
+                kind: host.kind.unwrap_or(Kind::Server),
+                system: "",
+                cores: 0,
+                total: 0.0,
+                samples: Vec::new(),
+                trouble: Some("Connecting"),
+            })
+            .collect();
+        Self {
+            from: "the machines",
+            machines,
+            runs: Vec::new(),
+        }
+    }
+
+    /// Take in what one machine answered at `at`. After a failure its last answer stays and ages.
+    pub fn record(&mut self, host: &Host, answer: Result<Report, String>, at: u64) {
+        let Some(machine) = self.machines.iter_mut().find(|m| m.name == host.name) else {
+            return;
+        };
+        let report = match answer {
+            Ok(report) => report,
+            Err(why) => {
+                machine.trouble = Some(keep(&why));
+                return;
+            }
+        };
+        machine.trouble = None;
+        machine.system = keep(&report.system);
+        machine.cores = report.cores;
+        machine.total = report.total;
+        machine.samples.push(Sample {
+            at,
+            cpu: report.cpu,
+            available: report.available,
+            disk: report.disk,
+        });
+        machine
+            .samples
+            .retain(|sample| sample.at + STEP_S * STEPS >= at);
+        let id = machine.id;
+        self.runs.retain(|live| live.run.machine != id);
+        self.runs
+            .extend(report.agents.iter().map(|agent| run_of(agent, id, at)));
+    }
+
+    /// The fleet as known at `now`, in seconds since 1970.
+    pub fn fleet(&self, now: u64) -> Fleet {
+        let newest = self
+            .machines
+            .iter()
+            .filter_map(|machine| machine.samples.last())
+            .map(|sample| sample.at)
+            .max();
+        Fleet {
+            taken_at: keep(&newest.map_or("never".into(), seconds_of_day)),
+            origin: Origin::Live { from: self.from },
+            machines: self.machines.iter().map(|m| m.at(now)).collect(),
+            runs: self
+                .runs
+                .iter()
+                .map(|live| {
+                    let mut run = live.run.clone();
+                    run.active_s = live.active_at.map(|at| age(at, now));
+                    if let Some((at, memory, cpu)) = live.used {
+                        run.memory = Some(Reading::reported(memory, age(at, now)));
+                        run.cpu = Some(Reading::reported(cpu, age(at, now)));
+                    }
+                    run
+                })
+                .collect(),
+            // Nothing reports a queue, so this one is an example and is labelled as one.
+            queue: vec![Job {
+                title: "Release build",
+                memory: 8.0,
+                cores: 4,
+                disk: 12.0,
+            }],
+        }
+    }
+}
+
+impl LiveMachine {
+    fn at(&self, now: u64) -> Machine {
+        let last = self.samples.last();
+        let silent_for = last.map_or(u64::MAX, |sample| now.saturating_sub(sample.at));
+        let reading = |value: fn(&Sample) -> Option<f32>| {
+            let sample = last?;
+            Some(Reading::reported(value(sample)?, age(sample.at, now)))
+        };
+        let history = |value: &dyn Fn(&Sample) -> Option<f32>| {
+            (0..STEPS)
+                .map(|step| {
+                    let end = now.saturating_sub((STEPS - 1 - step) * STEP_S);
+                    let start = end.saturating_sub(STEP_S);
+                    self.samples
+                        .iter()
+                        .rev()
+                        .find(|sample| sample.at > start && sample.at <= end)
+                        .and_then(value)
+                })
+                .collect()
+        };
+        Machine {
+            id: self.id,
+            name: self.name,
+            kind: self.kind,
+            system: self.system,
+            link: if let Some(why) = self.trouble.filter(|_| silent_for > u64::from(FRESH_FOR_S)) {
+                Link::NoAccess { why }
+            } else if silent_for > OFFLINE_AFTER_S {
+                Link::Offline {
+                    last_seen_s: u32::try_from(silent_for).unwrap_or(u32::MAX),
+                }
+            } else {
+                Link::Connected
+            },
+            cores: self.cores,
+            cpu: reading(|sample| sample.cpu),
+            memory: Memory {
+                total: self.total,
+                available: reading(|sample| sample.available),
+                free: None,
+            },
+            disk_free: reading(|sample| sample.disk),
+            cpu_history: history(&|sample| sample.cpu),
+            memory_history: history(&|sample| {
+                let used = self.total - sample.available?;
+                Some((used / self.total.max(f32::EPSILON) * 100.0).clamp(0.0, 100.0))
+            }),
+        }
+    }
+}
+
+/// One agent process as a run, named by its session where the agent keeps a name.
+fn run_of(agent: &Agent, machine: &'static str, at: u64) -> LiveRun {
+    let who = match agent.kind.as_str() {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        "gemini" => "Gemini",
+        "cursor-agent" => "Cursor",
+        "agy" => "Antigravity",
+        other => other,
+    };
+    let folder = agent.folder.as_deref().map_or("", |path| {
+        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        match path {
+            "/" => "",
+            "/root" => "home folder",
+            _ if matches!(parent, "/home" | "/Users") => "home folder",
+            _ => path.rsplit('/').next().unwrap_or(""),
+        }
+    });
+    let title = match &agent.name {
+        Some(name) => name.clone(),
+        None if folder.is_empty() => who.to_string(),
+        None => format!("{who} in {folder}"),
+    };
+    LiveRun {
+        active_at: agent.active_at,
+        used: Some((at, agent.memory, agent.cpu)),
+        run: Run {
+            id: keep(&format!("{machine}/{}/{}", agent.kind, agent.pid)),
+            machine,
+            title: keep(&title),
+            workspace: keep(folder),
+            branch: keep(agent.branch.as_deref().unwrap_or("")),
+            agent: keep(who),
+            state: match agent.status.as_deref() {
+                Some("busy") => RunState::Running,
+                Some("idle") => RunState::Idle,
+                Some("waiting") => RunState::NeedsYou,
+                _ => RunState::Open,
+            },
+            started: "",
+            memory: None,
+            doing: keep(agent.doing.as_deref().unwrap_or("")),
+            cpu: None,
+            active_s: None,
+            thread: Vec::new(),
+        },
+    }
+}
+
+fn age(at: u64, now: u64) -> u32 {
+    u32::try_from(now.saturating_sub(at)).unwrap_or(u32::MAX)
+}
+
+fn list<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
+    value[key]
+        .as_array()
+        .ok_or_else(|| format!("`{key}` is not a list"))
+}
+
+fn text_of(value: &Value, key: &str) -> Result<&'static str, String> {
+    value[key]
+        .as_str()
+        .map(keep)
+        .ok_or_else(|| format!("`{key}` is missing"))
+}
+
+fn number(value: &Value, key: &str) -> Option<f32> {
+    value[key].as_f64().map(|number| number as f32)
+}
+
+fn parse_machine(value: &Value) -> Result<LiveMachine, String> {
+    let samples = list(value, "readings")?
+        .iter()
+        .map(|reading| {
+            Ok(Sample {
+                at: reading["at"].as_u64().ok_or("a reading has no time")?,
+                cpu: number(reading, "cpu_percent"),
+                available: number(reading, "memory_available_gb"),
+                disk: number(reading, "disk_free_gb"),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if samples.windows(2).any(|pair| pair[0].at > pair[1].at) {
+        return Err("readings are not in time order".into());
+    }
+    Ok(LiveMachine {
+        id: text_of(value, "id")?,
+        name: text_of(value, "name")?,
+        kind: value["kind"]
+            .as_str()
+            .and_then(Kind::named)
+            .unwrap_or(Kind::Server),
+        system: text_of(value, "system")?,
+        cores: value["cores"]
+            .as_u64()
+            .and_then(|cores| u16::try_from(cores).ok())
+            .ok_or("`cores` is missing")?,
+        total: number(value, "memory_total_gb").ok_or("`memory_total_gb` is missing")?,
+        samples,
+        trouble: None,
+    })
+}
+
+fn parse_run(value: &Value) -> Result<LiveRun, String> {
+    let started = value["started_at"].as_u64();
+    Ok(LiveRun {
+        active_at: value["active_at"].as_u64(),
+        used: None,
+        run: Run {
+            id: text_of(value, "id")?,
+            machine: text_of(value, "machine")?,
+            title: text_of(value, "title")?,
+            workspace: "",
+            branch: "",
+            agent: text_of(value, "model")?,
+            state: match value["status"].as_str() {
+                Some("waiting") => RunState::Waiting,
+                Some("queued" | "preparing" | "starting") => RunState::Starting,
+                Some("running") => RunState::Running,
+                _ => RunState::NoWord,
+            },
+            started: keep(&started.map_or("an unknown time".into(), seconds_of_day)),
+            memory: None,
+            doing: "",
+            cpu: None,
+            active_s: None,
+            thread: Vec::new(),
+        },
+    })
+}

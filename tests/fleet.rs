@@ -1,0 +1,658 @@
+//! Regression suite for Fleet.
+//!
+//! The first half checks what may be concluded from machine readings; it needs no window. The
+//! second half drives the real views with pointer and keyboard events: the recorded walkthrough at
+//! both supported sizes, and what one walkthrough cannot cover.
+
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/cards.rs"]
+mod cards;
+#[allow(dead_code)]
+#[path = "../src/collect.rs"]
+mod collect;
+#[path = "../src/fixture.rs"]
+mod fixture;
+#[path = "../src/host.rs"]
+mod host;
+#[path = "../src/live.rs"]
+mod live;
+#[allow(dead_code)]
+#[path = "../src/look.rs"]
+mod look;
+#[path = "../src/pane.rs"]
+mod pane;
+#[allow(dead_code)]
+#[path = "../src/story.rs"]
+mod story;
+#[path = "../src/telemetry.rs"]
+mod telemetry;
+
+use app::{FleetApp, bind_keys};
+use fixture::{BUILD, INDEX_RUN, LAPTOP, MINI, RIG, RUNNER, fleet};
+use gpui_graph_canvas::GraphCanvasHost as _;
+use gpui_graph_workbench::{CanvasPoint, ViewportTransform};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Bounds, Entity, TestAppContext, Window, WindowBounds,
+    WindowOptions, px, size,
+};
+use host::{Subject, View};
+use look::Trace;
+use story::{Journey, assert_geometry, script};
+use telemetry::{
+    CPU, FRESH_FOR_S, Fit, Job, Level, Link, MEMORY, Machine, Reading, best_place, fit,
+};
+
+const WIDE: (f32, f32) = (1360.0, 860.0);
+const COMPACT: (f32, f32) = (940.0, 640.0);
+
+// Readings and verdicts
+
+/// A machine with room for anything, all of it freshly measured.
+fn roomy() -> Machine {
+    let mut machine = fleet().machine(MINI).expect("in the sample").clone();
+    machine.cpu = Some(Reading::reported(5.0, 1));
+    machine.memory.total = 64.0;
+    machine.memory.available = Some(Reading::reported(60.0, 1));
+    machine.disk_free = Some(Reading::reported(500.0, 1));
+    machine
+}
+
+fn build_job() -> Job {
+    fleet().queue[0].clone()
+}
+
+#[test]
+fn an_estimate_never_sets_health() {
+    let fleet = fleet();
+    let runner = fleet.machine(RUNNER).expect("in the sample");
+    assert!(
+        runner
+            .cpu
+            .is_some_and(|cpu| cpu.is_estimate() && cpu.value >= 100.0)
+    );
+    let health = runner.health();
+    assert_eq!(health.level, Some(Level::Ok), "judged on measured memory");
+    assert!(
+        health
+            .not_judged
+            .iter()
+            .any(|why| why.contains("estimated"))
+    );
+
+    let mut measured = runner.clone();
+    measured.cpu = Some(Reading::reported(100.0, 1));
+    assert_eq!(measured.health().level, Some(Level::Critical));
+
+    let mut only_estimates = runner.clone();
+    only_estimates.memory.available = Some(Reading::estimated(1.0, 1));
+    assert_eq!(
+        only_estimates.health().level,
+        None,
+        "estimates alone say nothing"
+    );
+}
+
+#[test]
+fn free_memory_never_stands_in_for_available_memory() {
+    let mut machine = roomy();
+    machine.cpu = None;
+    machine.memory.available = None;
+    machine.memory.free = Some(Reading::reported(0.4, 1));
+    let health = machine.health();
+    assert_eq!(health.level, None);
+    assert!(health.not_judged[0].contains("not available memory"));
+    assert!(matches!(fit(&machine, &build_job()), Fit::CannotTell(_)));
+}
+
+#[test]
+fn old_and_missing_readings_and_offline_machines_get_no_verdict() {
+    let mut machine = roomy();
+    machine.memory.available = Some(Reading::reported(1.0, FRESH_FOR_S + 1));
+    machine.cpu = Some(Reading::reported(99.0, FRESH_FOR_S + 1));
+    assert_eq!(machine.health().level, None);
+    machine.memory.available = Some(Reading::reported(1.0, FRESH_FOR_S));
+    assert_eq!(machine.health().level, Some(Level::Critical), "still fresh");
+
+    let mut offline = roomy();
+    offline.link = Link::Offline { last_seen_s: 90 };
+    assert_eq!(offline.health().level, None);
+    assert_eq!(fit(&offline, &build_job()), Fit::No("Offline".into()));
+
+    let fleet = fleet();
+    let rig = fleet.machine(RIG).expect("in the sample");
+    assert_eq!(rig.health().label(), "Unknown");
+}
+
+#[test]
+fn strain_is_measured_and_leads_to_the_run_that_holds_the_memory() {
+    let fleet = fleet();
+    let build = fleet.machine(BUILD).expect("in the sample");
+    assert_eq!(build.health().level, Some(Level::Strained));
+    let (run, strain) = fleet.run_behind_strain(build).expect("one run stands out");
+    assert_eq!((run.id, strain), (INDEX_RUN, telemetry::Strain::Memory));
+    let mini = fleet.machine(MINI).expect("in the sample");
+    assert!(fleet.run_behind_strain(mini).is_none(), "nothing to blame");
+}
+
+#[test]
+fn a_full_disk_refuses_a_job_that_memory_and_cpu_would_allow() {
+    let job = build_job();
+    assert!(matches!(fit(&roomy(), &job), Fit::Fits { .. }));
+
+    let mut full = roomy();
+    full.disk_free = Some(Reading::reported(0.15, 1));
+    let Fit::No(why) = fit(&full, &job) else {
+        panic!("a full disk is a refusal");
+    };
+    assert!(why.contains("disk"), "{why}");
+    assert!(best_place([&full], &job).is_none());
+
+    for unsettled in [
+        None,
+        Some(Reading::reported(500.0, FRESH_FOR_S + 1)),
+        Some(Reading::estimated(500.0, 1)),
+    ] {
+        let mut machine = roomy();
+        machine.disk_free = unsettled;
+        let Fit::CannotTell(why) = fit(&machine, &job) else {
+            panic!("{unsettled:?} does not show there is room");
+        };
+        assert!(why.contains("disk"), "{why}");
+        assert!(best_place([&machine], &job).is_none());
+    }
+}
+
+#[test]
+fn a_measured_shortage_outweighs_an_unknown() {
+    let mut machine = roomy();
+    machine.cpu = Some(Reading::estimated(10.0, 1));
+    machine.disk_free = Some(Reading::reported(1.0, 1));
+    assert!(matches!(fit(&machine, &build_job()), Fit::No(_)));
+}
+
+#[test]
+fn placement_keeps_the_machine_below_strained_and_prefers_the_most_room() {
+    let mut tight = roomy();
+    tight.memory.total = 32.0;
+    tight.memory.available = Some(Reading::reported(10.0, 1));
+    let Fit::No(why) = fit(&tight, &build_job()) else {
+        panic!("2 of 32 GB left would be strained");
+    };
+    assert!(why.contains("leave only 2 GB"), "{why}");
+
+    let fleet = fleet();
+    let job = &fleet.queue[0];
+    let verdicts: Vec<Fit> = fleet.machines.iter().map(|m| fit(m, job)).collect();
+    assert!(matches!(&verdicts[0], Fit::No(why) if why.contains("disk")));
+    assert!(matches!(verdicts[1], Fit::Fits { .. }));
+    assert!(matches!(&verdicts[2], Fit::No(why) if why.contains("memory")));
+    assert!(matches!(verdicts[3], Fit::CannotTell(_)));
+    assert!(matches!(verdicts[4], Fit::No(_)));
+    let best = best_place(&fleet.machines, job).expect("the Mac mini has room");
+    assert_eq!(best.id, MINI);
+}
+
+#[test]
+fn histories_end_on_the_current_reading_and_move_with_the_figure_above_them() {
+    let fleet = fleet();
+    for machine in fleet.machines.iter().filter(|m| m.is_online()) {
+        let last = |history: &[Option<f32>]| history.last().copied().flatten().expect("recent");
+        let cpu = machine.cpu.expect("reported").value;
+        assert!(
+            (last(&machine.cpu_history) - cpu).abs() < 0.1,
+            "{}",
+            machine.id
+        );
+        let in_use = machine.memory.in_use().expect("fresh");
+        assert!(
+            (last(&machine.memory_history) - in_use).abs() < 0.5,
+            "{}",
+            machine.id
+        );
+    }
+    let available = Trace {
+        height: 1.0,
+        thresholds: MEMORY,
+        estimated: false,
+        limit: false,
+        remaining: true,
+    };
+    let used = |id: &str| {
+        let machine = fleet.machine(id).expect("in the sample");
+        machine.memory.in_use().expect("fresh")
+    };
+    assert!(
+        available.plotted(used(BUILD)) < 10.0 && available.plotted(used(MINI)) > 70.0,
+        "little available memory ends low, plenty ends high"
+    );
+    assert_eq!(
+        MEMORY.level(used(BUILD)),
+        Level::Strained,
+        "and low is strained"
+    );
+    let cpu = Trace {
+        thresholds: CPU,
+        remaining: false,
+        ..available
+    };
+    assert_eq!(cpu.plotted(88.0), 88.0);
+}
+
+// The views
+
+struct Bench {
+    window: AnyWindowHandle,
+    app: Entity<FleetApp>,
+}
+
+impl Bench {
+    fn open((width, height): (f32, f32), cx: &mut TestAppContext) -> Self {
+        let opening = cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(width), px(height)),
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut app = FleetApp::new(fleet(), window, cx);
+                    app.real_time = false;
+                    app
+                })
+            })
+        });
+        let (window, app) = cx
+            .foreground_executor()
+            .block_test(opening)
+            .expect("open the fleet window");
+        let bench = Self { window, app };
+        bench.rest(cx);
+        bench
+    }
+
+    fn with<R>(
+        &self,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&Entity<FleetApp>, &mut Window, &mut App) -> R,
+    ) -> R {
+        cx.update_window(self.window, |_, window, cx| f(&self.app, window, cx))
+            .expect("the window is open")
+    }
+
+    /// Let the camera arrive and the frame settle.
+    fn rest(&self, cx: &mut TestAppContext) {
+        self.with(cx, |app, window, cx| {
+            Journey::new(app.clone(), cx).rest(window, cx);
+        });
+    }
+
+    fn press(&self, key: &str, cx: &mut TestAppContext) {
+        self.with(cx, |_, window, cx| window.press(key, cx));
+        self.rest(cx);
+    }
+
+    fn view(&self, cx: &mut TestAppContext) -> View {
+        self.with(cx, |app, _, cx| app.read(cx).host().read(cx).view())
+    }
+
+    fn camera(&self, cx: &mut TestAppContext) -> ViewportTransform {
+        self.with(cx, |app, _, cx| app.read(cx).canvas().read(cx).transform())
+    }
+}
+
+fn play_walkthrough(viewport: (f32, f32), cx: &mut TestAppContext) {
+    let bench = Bench::open(viewport, cx);
+    let mut journey = bench.with(cx, |app, _, cx| Journey::new(app.clone(), cx));
+    for beat in script() {
+        for act in beat.acts {
+            bench.with(cx, |_, window, cx| journey.act(*act, window, cx));
+        }
+        bench.with(cx, |_, window, cx| journey.check(&beat, window, cx));
+    }
+    assert_eq!(journey.receipt.len(), script().len());
+}
+
+#[gpui_kit::test]
+fn the_walkthrough_holds_at_1360x860(cx: &mut TestAppContext) {
+    play_walkthrough(WIDE, cx);
+}
+
+#[gpui_kit::test]
+fn the_walkthrough_holds_at_940x640(cx: &mut TestAppContext) {
+    play_walkthrough(COMPACT, cx);
+}
+
+#[gpui_kit::test]
+fn the_keyboard_alone_goes_in_and_back_out(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.press("cmd-j", cx);
+    assert_eq!(bench.view(cx), View::Machine(BUILD));
+    bench.press("escape", cx);
+    assert_eq!(bench.view(cx), View::Fleet);
+    // The card that was open has the focus, so Return opens it again.
+    bench.press("enter", cx);
+    assert_eq!(bench.view(cx), View::Machine(BUILD));
+    bench.press("escape", cx);
+    bench.press("cmd-p", cx);
+    let previewing =
+        |app: &Entity<FleetApp>, cx: &App| app.read(cx).host().read(cx).preview().is_some();
+    assert!(bench.with(cx, |app, _, cx| previewing(app, cx)));
+    bench.press("escape", cx);
+    assert!(!bench.with(cx, |app, _, cx| previewing(app, cx)));
+    assert_eq!(bench.view(cx), View::Fleet);
+}
+
+#[gpui_kit::test]
+fn a_camera_someone_moved_is_given_back_untouched(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let moved = ViewportTransform::new(-40.0, 25.0, 0.9);
+    bench.with(cx, |app, _, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |canvas, cx| canvas.set_transform(moved, cx));
+    });
+    bench.rest(cx);
+    bench.press("cmd-j", cx);
+    assert_ne!(bench.camera(cx), moved, "the camera went to the machine");
+    bench.press("escape", cx);
+    assert_eq!(bench.camera(cx), moved);
+    let framed = bench.with(cx, |app, _, cx| {
+        app.read(cx).canvas().read(cx).frames_whole_graph()
+    });
+    assert!(!framed, "going back does not start moving the camera again");
+}
+
+#[gpui_kit::test]
+fn a_window_resized_while_a_machine_is_open_shows_the_whole_fleet_again(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.press("cmd-j", cx);
+    cx.simulate_window_resize(bench.window, size(px(COMPACT.0), px(COMPACT.1)));
+    bench.rest(cx);
+    bench.press("escape", cx);
+    bench.rest(cx);
+    bench.with(cx, |app, _, cx| {
+        let canvas = app.read(cx).canvas().read(cx);
+        let view = canvas.viewport_bounds().expect("drawn");
+        for card in canvas.node_bounds().values() {
+            assert!(card.x >= 0.0 && card.right() <= f32::from(view.right()));
+            assert!(card.bottom() <= f32::from(view.bottom()));
+        }
+        assert_geometry(app, cx);
+    });
+}
+
+#[gpui_kit::test]
+fn wires_stay_right_angled_and_clear_of_cards_wherever_a_card_is_moved(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    // Behind its machine, between two others, and far below.
+    for (x, y) in [(60.0, 420.0), (700.0, 640.0), (980.0, 900.0)] {
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().clone();
+            host.update(cx, |host, cx| {
+                let canvas_id = host.active_canvas_id(cx).expect("one canvas");
+                let run = host
+                    .placement_of(Subject::Run(INDEX_RUN))
+                    .expect("placed")
+                    .clone();
+                host.move_placement(&canvas_id, &run, CanvasPoint::new(x, y), cx);
+            });
+        });
+        bench.rest(cx);
+        bench.with(cx, |app, _, cx| assert_geometry(app, cx));
+    }
+}
+
+#[gpui_kit::test]
+fn a_preview_changes_only_one_wire_and_takes_it_back(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let read = |app: &Entity<FleetApp>, cx: &App| {
+        let host = app.read(cx).host().read(cx);
+        (host.fleet.clone(), host.connections().to_vec())
+    };
+    let before = bench.with(cx, |app, _, cx| read(app, cx));
+    bench.press("cmd-p", cx);
+    let during = bench.with(cx, |app, _, cx| read(app, cx));
+    assert_eq!(during.0, before.0, "no reading, run or job changed");
+    assert_eq!(during.1.len(), before.1.len() + 1);
+    bench.press("cmd-p", cx);
+    assert_eq!(bench.with(cx, |app, _, cx| read(app, cx)), before);
+
+    // Opening a machine drops the what-if rather than leaving it drawn behind the pane.
+    bench.press("cmd-p", cx);
+    bench.press("cmd-j", cx);
+    let open = bench.with(cx, |app, _, cx| read(app, cx));
+    assert_eq!(open, before);
+    let laptop = bench.with(cx, |app, _, cx| {
+        app.read(cx)
+            .host()
+            .read(cx)
+            .recedes(Subject::Machine(LAPTOP))
+    });
+    assert!(laptop, "other machines step back while one is open");
+}
+
+// Real readings from a file
+
+const LIVE: &str = r#"{
+  "source": "a test",
+  "machines": [
+    {"id": "one", "name": "One", "kind": "server", "system": "Linux", "cores": 8,
+     "memory_total_gb": 24.0, "readings": [
+       {"at": 1000, "cpu_percent": 40, "memory_available_gb": 14.0, "disk_free_gb": 5.0},
+       {"at": 1015, "cpu_percent": 86, "memory_available_gb": 13.9, "disk_free_gb": 5.0}]},
+    {"id": "two", "name": "Two", "kind": "laptop", "system": "macOS", "cores": 10,
+     "memory_total_gb": 34.0, "readings": [{"at": 1015, "cpu_percent": 10}]}
+  ],
+  "runs": [
+    {"id": "r1", "machine": "one", "title": "First", "model": "m", "status": "running",
+     "started_at": 900, "active_at": 1010},
+    {"id": "r2", "machine": "one", "title": "Second", "model": "m", "status": "waiting"}
+  ]
+}"#;
+
+fn snapshot(text: &str) -> live::Snapshot {
+    live::Snapshot::parse(text).expect("a valid file")
+}
+
+#[test]
+fn live_readings_age_and_what_is_not_reported_stays_unknown() {
+    let snapshot = snapshot(LIVE);
+    let fresh = snapshot.fleet(1020);
+    let one = fresh.machine("one").expect("listed");
+    assert_eq!(one.cpu, Some(Reading::reported(86.0, 5)));
+    assert_eq!(one.health().level, Some(Level::Strained));
+    assert!(
+        fresh.run_behind_strain(one).is_none(),
+        "no run is blamed without a figure"
+    );
+    assert_eq!(fresh.other_memory(one), None);
+    assert_eq!(fresh.run("r1").expect("listed").active_s, Some(10));
+    assert_eq!(one.cpu_history.iter().flatten().count(), 2);
+    let two = fresh.machine("two").expect("listed");
+    assert!(two.memory.available.is_none() && two.disk_free.is_none());
+    assert!(matches!(fit(two, &fresh.queue[0]), Fit::CannotTell(_)));
+
+    let old = snapshot.fleet(1015 + 61);
+    assert_eq!(old.machine("one").expect("listed").health().level, None);
+    let gone = snapshot.fleet(1015 + 601);
+    assert!(!gone.machine("one").expect("listed").is_online());
+}
+
+#[test]
+fn a_broken_live_file_is_refused() {
+    assert!(live::Snapshot::parse("{").is_err());
+    assert!(
+        live::Snapshot::parse(&LIVE.replace(r#""machine": "one""#, r#""machine": "x""#)).is_err()
+    );
+    assert!(
+        live::Snapshot::parse(&LIVE.replace("1000", "2000")).is_err(),
+        "out of order"
+    );
+}
+
+#[gpui_kit::test]
+fn a_refresh_keeps_what_is_open_and_makes_room_for_new_runs(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let refresh = |bench: &Bench, text: &str, cx: &mut TestAppContext| {
+        let fleet = snapshot(text).fleet(1020);
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().clone();
+            host.update(cx, |host, cx| host.refresh(fleet, cx));
+        });
+        bench.rest(cx);
+        bench.with(cx, |app, _, cx| assert_geometry(app, cx));
+    };
+    refresh(&bench, LIVE, cx);
+    bench.press("cmd-j", cx);
+    assert_eq!(bench.view(cx), View::Machine("one"));
+    let camera = bench.camera(cx);
+    refresh(&bench, &LIVE.replace("86", "91"), cx);
+    assert_eq!(
+        (bench.view(cx), bench.camera(cx)),
+        (View::Machine("one"), camera)
+    );
+
+    // Ten runs need more height than their machine. The next machine moves clear of them.
+    let runs: Vec<String> = (0..10)
+        .map(|ix| {
+            format!(
+                r#"{{"id": "n{ix}", "machine": "{}", "title": "Run {ix}", "model": "m", "status": "running"}}"#,
+                if ix < 8 { "one" } else { "two" }
+            )
+        })
+        .collect();
+    let start = LIVE.find(r#""runs": ["#).expect("the runs");
+    let many = format!("{}\"runs\": [{}]}}", &LIVE[..start], runs.join(","));
+    refresh(&bench, &many, cx);
+    assert_eq!(bench.view(cx), View::Machine("one"), "still open");
+    bench.press("escape", cx);
+    bench.with(cx, |app, _, cx| {
+        assert_eq!(app.read(cx).host().read(cx).connections().len(), 10);
+        assert_geometry(app, cx);
+    });
+}
+
+// Machines read directly
+
+const PROBED: &str = "os\tLinux\ncores\t8\ncpu\t91.5\ndisk_kb\t5273437\ntotal_kb\t25165824\n\
+available_kb\t14680064\nfree_kb\t524288\n\
+agent\t410\tclaude\t2097152\t5.60\tbusy\t1015000\t/home/me/search\tindex-v2\trustc\tRebuild \\\"search\\\" index\n\
+agent\t522\tcodex\t524288\t0.10\t\t\t/home/me\t\t\t\nend\tok\n";
+
+fn hosts() -> Vec<collect::Host> {
+    collect::parse_hosts(
+        r#"{"machines": [{"name": "Build", "ssh": "me@build", "kind": "server"},
+                         {"name": "Here", "local": true, "kind": "laptop"}]}"#,
+    )
+    .expect("a valid list")
+}
+
+#[test]
+fn a_probed_machine_shows_its_sessions_and_names_the_one_behind_the_strain() {
+    let hosts = hosts();
+    let mut snapshot = live::Snapshot::of(&hosts);
+    let report = collect::parse_report(PROBED).expect("a full answer");
+    snapshot.record(&hosts[0], Ok(report), 1020);
+    let fleet = snapshot.fleet(1025);
+    let build = fleet.machine("Build").expect("listed");
+    assert_eq!(build.health().level, Some(Level::Strained), "91.5% CPU");
+    assert!((build.memory.total - 24.0).abs() < 0.01);
+    assert!((build.disk_free.expect("reported").value - 5.4).abs() < 0.01);
+
+    let (run, strain) = fleet.run_behind_strain(build).expect("one stands out");
+    assert_eq!(
+        (run.title, strain),
+        (r#"Rebuild "search" index"#, telemetry::Strain::Cpu)
+    );
+    assert_eq!(
+        (run.workspace, run.branch, run.active_s),
+        ("search", "index-v2", Some(10))
+    );
+    assert!(
+        (run.cpu.expect("reported").value - 70.0).abs() < 0.1,
+        "5.6 of 8 cores"
+    );
+    assert_eq!(run.place(), "Running rustc");
+    let codex = fleet.runs_on("Build").nth(1).expect("two agents");
+    assert_eq!(
+        (codex.title, codex.state.label()),
+        ("Codex in home folder", "Open")
+    );
+
+    let waiting = fleet.machine("Here").expect("listed");
+    assert_eq!(waiting.absence().as_deref(), Some("Connecting"));
+}
+
+#[test]
+fn a_run_with_a_small_share_is_not_blamed() {
+    let hosts = hosts();
+    let mut snapshot = live::Snapshot::of(&hosts);
+    let quiet = PROBED.replace("\t5.60\t", "\t0.50\t");
+    let report = collect::parse_report(&quiet).expect("a full answer");
+    snapshot.record(&hosts[0], Ok(report), 1020);
+    let fleet = snapshot.fleet(1025);
+    let build = fleet.machine("Build").expect("listed");
+    assert!(build.health().is_strained());
+    assert!(
+        fleet.run_behind_strain(build).is_none(),
+        "something else is using the CPU"
+    );
+}
+
+#[test]
+fn a_machine_that_stops_answering_says_why_once_its_reading_is_old() {
+    let hosts = hosts();
+    let mut snapshot = live::Snapshot::of(&hosts);
+    let report = collect::parse_report(PROBED).expect("a full answer");
+    snapshot.record(&hosts[0], Ok(report), 1000);
+    snapshot.record(&hosts[0], Err("Cannot be reached".into()), 1015);
+    let build = |now: u64| {
+        snapshot
+            .fleet(now)
+            .machine("Build")
+            .expect("listed")
+            .clone()
+    };
+    assert!(
+        build(1015).is_online(),
+        "one missed answer is not an outage"
+    );
+    let gone = build(1000 + 61);
+    assert_eq!(gone.absence().as_deref(), Some("Cannot be reached"));
+    assert_eq!(gone.health().level, None);
+}
+
+#[test]
+fn machine_lists_and_answers_that_cannot_be_trusted_are_refused() {
+    let list = |machine: &str| collect::parse_hosts(&format!(r#"{{"machines": [{machine}]}}"#));
+    assert!(
+        list(r#"{"name": "a", "ssh": "-oProxyCommand=x"}"#).is_err(),
+        "not an option"
+    );
+    assert!(list(r#"{"name": "a", "ssh": "a b"}"#).is_err());
+    assert!(list(r#"{"name": "a"}"#).is_err());
+    assert!(list("").is_err());
+    let twice = r#"{"name": "a", "local": true}, {"name": "a", "ssh": "b"}"#;
+    assert!(list(twice).is_err());
+    assert!(collect::parse_report("os\tLinux\nend\tok\n").is_err());
+    assert_eq!(
+        collect::reason("me@a: Permission denied (publickey)."),
+        "Sign-in refused"
+    );
+}
+
+/// Runs the probe on the computer running the tests.
+#[test]
+fn the_probe_reads_this_computer() {
+    let report = collect::ask(&hosts()[1]).expect("this computer answers");
+    assert!(report.cores > 0 && report.total > 0.5);
+    let available = report.available.expect("reported");
+    assert!(available > 0.0 && available < report.total);
+    assert!(report.cpu.is_some_and(|cpu| (0.0..=100.0).contains(&cpu)));
+    assert!(report.disk.is_some_and(|disk| disk > 0.0));
+}
