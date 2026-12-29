@@ -5,7 +5,6 @@
 //! report stays missing here too.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
 
 use serde_json::Value;
 
@@ -21,21 +20,6 @@ const STEPS: u64 = 60;
 /// A machine that has not answered for this long counts as offline.
 const OFFLINE_AFTER_S: u64 = 600;
 
-/// Names and titles come back unchanged on nearly every read, so each distinct one is kept once
-/// for the life of the process instead of being copied into every refresh.
-fn keep(text: &str) -> &'static str {
-    static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
-    let mut kept = KEPT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(known) = kept.get(text) {
-        return known;
-    }
-    let text: &'static str = Box::leak(text.to_string().into_boxed_str());
-    kept.insert(text);
-    text
-}
-
 struct Sample {
     at: u64,
     cpu: Option<f32>,
@@ -44,16 +28,16 @@ struct Sample {
 }
 
 struct LiveMachine {
-    id: &'static str,
-    name: &'static str,
+    id: String,
+    name: String,
     kind: Kind,
-    system: &'static str,
+    system: String,
     cores: u16,
     total: f32,
     /// Oldest first.
     samples: Vec<Sample>,
     /// Why the last attempt to read it failed.
-    trouble: Option<&'static str>,
+    trouble: Option<String>,
 }
 
 struct LiveRun {
@@ -64,7 +48,7 @@ struct LiveRun {
 }
 
 pub struct Snapshot {
-    from: &'static str,
+    from: String,
     machines: Vec<LiveMachine>,
     runs: Vec<LiveRun>,
 }
@@ -80,6 +64,20 @@ impl Snapshot {
             .iter()
             .map(parse_run)
             .collect::<Result<Vec<_>, _>>()?;
+        let mut ids = BTreeSet::new();
+        if machines
+            .iter()
+            .any(|m| m.id.trim().is_empty() || !ids.insert(&m.id))
+        {
+            return Err("machine IDs must be nonempty and unique".into());
+        }
+        ids.clear();
+        if runs
+            .iter()
+            .any(|r| r.run.id.trim().is_empty() || r.run.id == "queue" || !ids.insert(&r.run.id))
+        {
+            return Err("run IDs must be nonempty and unique, and cannot be `queue`".into());
+        }
         if let Some(stray) = runs
             .iter()
             .find(|live| machines.iter().all(|m| m.id != live.run.machine))
@@ -98,18 +96,18 @@ impl Snapshot {
         let machines = hosts
             .iter()
             .map(|host| LiveMachine {
-                id: keep(&host.name),
-                name: keep(&host.name),
+                id: host.name.clone(),
+                name: host.name.clone(),
                 kind: host.kind.unwrap_or(Kind::Server),
-                system: "",
+                system: String::new(),
                 cores: 0,
                 total: 0.0,
                 samples: Vec::new(),
-                trouble: Some("Connecting"),
+                trouble: Some("Connecting".into()),
             })
             .collect();
         Self {
-            from: "the machines",
+            from: "the machines".into(),
             machines,
             runs: Vec::new(),
         }
@@ -123,12 +121,12 @@ impl Snapshot {
         let report = match answer {
             Ok(report) => report,
             Err(why) => {
-                machine.trouble = Some(keep(&why));
+                machine.trouble = Some(why);
                 return;
             }
         };
         machine.trouble = None;
-        machine.system = keep(&report.system);
+        machine.system = report.system;
         machine.cores = report.cores;
         machine.total = report.total;
         machine.samples.push(Sample {
@@ -140,8 +138,8 @@ impl Snapshot {
         machine
             .samples
             .retain(|sample| sample.at + STEP_S * STEPS >= at);
-        let id = machine.id;
-        self.runs.retain(|live| live.run.machine != id);
+        let id = &machine.id;
+        self.runs.retain(|live| &live.run.machine != id);
         self.runs
             .extend(report.agents.iter().map(|agent| run_of(agent, id, at)));
     }
@@ -154,15 +152,32 @@ impl Snapshot {
             .filter_map(|machine| machine.samples.last())
             .map(|sample| sample.at)
             .max();
+        let machines: Vec<_> = self.machines.iter().map(|m| m.at(now)).collect();
+        let current: BTreeSet<_> = self
+            .machines
+            .iter()
+            .filter(|m| {
+                m.samples
+                    .last()
+                    .is_some_and(|s| age(s.at, now) <= FRESH_FOR_S)
+            })
+            .map(|m| &m.id)
+            .collect();
         Fleet {
-            taken_at: keep(&newest.map_or("never".into(), seconds_of_day)),
-            origin: Origin::Live { from: self.from },
-            machines: self.machines.iter().map(|m| m.at(now)).collect(),
+            taken_at: newest.map_or_else(|| "never".into(), seconds_of_day),
+            origin: Origin::Live {
+                from: self.from.clone(),
+            },
+            machines,
             runs: self
                 .runs
                 .iter()
                 .map(|live| {
                     let mut run = live.run.clone();
+                    if !current.contains(&run.machine) {
+                        run.state = RunState::NoWord;
+                        run.doing.clear();
+                    }
                     run.active_s = live.active_at.map(|at| age(at, now));
                     if let Some((at, memory, cpu)) = live.used {
                         run.memory = Some(Reading::reported(memory, age(at, now)));
@@ -173,7 +188,7 @@ impl Snapshot {
                 .collect(),
             // Nothing reports a queue, so this one is an example and is labelled as one.
             queue: vec![Job {
-                title: "Release build",
+                title: "Release build".into(),
                 memory: 8.0,
                 cores: 4,
                 disk: 12.0,
@@ -204,12 +219,16 @@ impl LiveMachine {
                 .collect()
         };
         Machine {
-            id: self.id,
-            name: self.name,
+            id: self.id.clone(),
+            name: self.name.clone(),
             kind: self.kind,
-            system: self.system,
-            link: if let Some(why) = self.trouble.filter(|_| silent_for > u64::from(FRESH_FOR_S)) {
-                Link::NoAccess { why }
+            system: self.system.clone(),
+            link: if let Some(why) = self
+                .trouble
+                .as_ref()
+                .filter(|_| silent_for > u64::from(FRESH_FOR_S))
+            {
+                Link::NoAccess { why: why.clone() }
             } else if silent_for > OFFLINE_AFTER_S {
                 Link::Offline {
                     last_seen_s: u32::try_from(silent_for).unwrap_or(u32::MAX),
@@ -235,7 +254,7 @@ impl LiveMachine {
 }
 
 /// One agent process as a run, named by its session where the agent keeps a name.
-fn run_of(agent: &Agent, machine: &'static str, at: u64) -> LiveRun {
+fn run_of(agent: &Agent, machine: &str, at: u64) -> LiveRun {
     let who = match agent.kind.as_str() {
         "claude" => "Claude",
         "codex" => "Codex",
@@ -262,21 +281,21 @@ fn run_of(agent: &Agent, machine: &'static str, at: u64) -> LiveRun {
         active_at: agent.active_at,
         used: Some((at, agent.memory, agent.cpu)),
         run: Run {
-            id: keep(&format!("{machine}/{}/{}", agent.kind, agent.pid)),
-            machine,
-            title: keep(&title),
-            workspace: keep(folder),
-            branch: keep(agent.branch.as_deref().unwrap_or("")),
-            agent: keep(who),
+            id: format!("{machine}/{}/{}", agent.kind, agent.pid),
+            machine: machine.into(),
+            title,
+            workspace: folder.into(),
+            branch: agent.branch.clone().unwrap_or_default(),
+            agent: who.into(),
             state: match agent.status.as_deref() {
                 Some("busy") => RunState::Running,
                 Some("idle") => RunState::Idle,
                 Some("waiting") => RunState::NeedsYou,
                 _ => RunState::Open,
             },
-            started: "",
+            started: String::new(),
             memory: None,
-            doing: keep(agent.doing.as_deref().unwrap_or("")),
+            doing: agent.doing.clone().unwrap_or_default(),
             cpu: None,
             active_s: None,
             thread: Vec::new(),
@@ -294,10 +313,10 @@ fn list<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
         .ok_or_else(|| format!("`{key}` is not a list"))
 }
 
-fn text_of(value: &Value, key: &str) -> Result<&'static str, String> {
+fn text_of(value: &Value, key: &str) -> Result<String, String> {
     value[key]
         .as_str()
-        .map(keep)
+        .map(str::to_owned)
         .ok_or_else(|| format!("`{key}` is missing"))
 }
 
@@ -347,8 +366,8 @@ fn parse_run(value: &Value) -> Result<LiveRun, String> {
             id: text_of(value, "id")?,
             machine: text_of(value, "machine")?,
             title: text_of(value, "title")?,
-            workspace: "",
-            branch: "",
+            workspace: String::new(),
+            branch: String::new(),
             agent: text_of(value, "model")?,
             state: match value["status"].as_str() {
                 Some("waiting") => RunState::Waiting,
@@ -356,9 +375,9 @@ fn parse_run(value: &Value) -> Result<LiveRun, String> {
                 Some("running") => RunState::Running,
                 _ => RunState::NoWord,
             },
-            started: keep(&started.map_or("an unknown time".into(), seconds_of_day)),
+            started: started.map_or_else(|| "an unknown time".into(), seconds_of_day),
             memory: None,
-            doing: "",
+            doing: String::new(),
             cpu: None,
             active_s: None,
             thread: Vec::new(),

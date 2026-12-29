@@ -219,7 +219,7 @@ impl FleetApp {
         if view == self.shown {
             return;
         }
-        let was = std::mem::replace(&mut self.shown, view);
+        let was = std::mem::replace(&mut self.shown, view.clone());
         // In the narrowed view the minimap would cover the bottom runs.
         self.canvas.update(cx, |canvas, cx| {
             canvas.set_show_corner_minimap(view == View::Fleet, cx);
@@ -252,10 +252,14 @@ impl FleetApp {
     /// The camera that shows the open machine and its runs in the space beside the pane.
     fn machine_framing(&self, window: &Window, cx: &App) -> Option<ViewportTransform> {
         let host = self.host.read(cx);
-        let open = host.open_machine()?.id;
+        let open = host.open_machine()?.id.clone();
         let layout = self.canvas.read(cx).last_resolved_layout()?;
-        let content = std::iter::once(Subject::Machine(open))
-            .chain(host.fleet.runs_on(open).map(|run| Subject::Run(run.id)))
+        let content = std::iter::once(Subject::Machine(open.clone()))
+            .chain(
+                host.fleet
+                    .runs_on(&open)
+                    .map(|run| Subject::Run(run.id.clone())),
+            )
             .filter_map(|subject| layout.node_rects.get(host.placement_of(subject)?).copied())
             .reduce(|a, b| {
                 let (x, y) = (a.x.min(b.x), a.y.min(b.y));
@@ -347,13 +351,13 @@ impl FleetApp {
             "{online} of {} machines {}, {} runs",
             fleet.machines.len(),
             // A machine that refused a login may well be up.
-            match fleet.origin {
+            match &fleet.origin {
                 Origin::Synthetic => "online",
                 Origin::Live { .. } => "connected",
             },
             fleet.runs.len()
         );
-        let (origin_icon, origin, spoken) = match fleet.origin {
+        let (origin_icon, origin, spoken) = match &fleet.origin {
             Origin::Synthetic => (
                 IconName::Clock,
                 format!("Sample data · {}", fleet.taken_at),
@@ -412,7 +416,7 @@ impl FleetApp {
 
     fn open_strained(&mut self, cx: &mut Context<Self>) {
         self.host.update(cx, |host, cx| {
-            if let Some(id) = host.strained_machine().map(|machine| machine.id) {
+            if let Some(id) = host.strained_machine().map(|machine| machine.id.clone()) {
                 host.open(View::Machine(id), cx);
             }
         });

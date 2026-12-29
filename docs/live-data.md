@@ -69,4 +69,4 @@ cargo run --locked -- --live local/readings.json
 }
 ```
 
-Omit missing measurements. Readings older than 60 seconds no longer support a placement recommendation. After ten minutes of silence Fleet treats a machine as offline. The [reader](../src/live.rs) and [decision rules](../src/telemetry.rs) describe the full behavior.
+Give machines and runs stable, nonempty IDs, unique within each group. The run ID `queue` is reserved. Omit missing measurements. Readings older than 60 seconds no longer support a placement recommendation. After ten minutes of silence Fleet treats a machine as offline. The [reader](../src/live.rs) and [decision rules](../src/telemetry.rs) describe the full behavior.

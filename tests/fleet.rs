@@ -131,7 +131,10 @@ fn strain_is_measured_and_leads_to_the_run_that_holds_the_memory() {
     let build = fleet.machine(BUILD).expect("in the sample");
     assert_eq!(build.health().level, Some(Level::Strained));
     let (run, strain) = fleet.run_behind_strain(build).expect("one run stands out");
-    assert_eq!((run.id, strain), (INDEX_RUN, telemetry::Strain::Memory));
+    assert_eq!(
+        (run.id.as_str(), strain),
+        (INDEX_RUN, telemetry::Strain::Memory)
+    );
     let mini = fleet.machine(MINI).expect("in the sample");
     assert!(fleet.run_behind_strain(mini).is_none(), "nothing to blame");
 }
@@ -332,12 +335,12 @@ fn the_walkthrough_holds_at_940x640(cx: &mut TestAppContext) {
 fn the_keyboard_alone_goes_in_and_back_out(cx: &mut TestAppContext) {
     let bench = Bench::open(WIDE, cx);
     bench.press("cmd-j", cx);
-    assert_eq!(bench.view(cx), View::Machine(BUILD));
+    assert_eq!(bench.view(cx), View::Machine(BUILD.into()));
     bench.press("escape", cx);
     assert_eq!(bench.view(cx), View::Fleet);
     // The card that was open has the focus, so Return opens it again.
     bench.press("enter", cx);
-    assert_eq!(bench.view(cx), View::Machine(BUILD));
+    assert_eq!(bench.view(cx), View::Machine(BUILD.into()));
     bench.press("escape", cx);
     bench.press("cmd-p", cx);
     let previewing =
@@ -396,7 +399,7 @@ fn wires_stay_right_angled_and_clear_of_cards_wherever_a_card_is_moved(cx: &mut 
             host.update(cx, |host, cx| {
                 let canvas_id = host.active_canvas_id(cx).expect("one canvas");
                 let run = host
-                    .placement_of(Subject::Run(INDEX_RUN))
+                    .placement_of(Subject::Run(INDEX_RUN.into()))
                     .expect("placed")
                     .clone();
                 host.move_placement(&canvas_id, &run, CanvasPoint::new(x, y), cx);
@@ -431,7 +434,7 @@ fn a_preview_changes_only_one_wire_and_takes_it_back(cx: &mut TestAppContext) {
         app.read(cx)
             .host()
             .read(cx)
-            .recedes(Subject::Machine(LAPTOP))
+            .recedes(Subject::Machine(LAPTOP.into()))
     });
     assert!(laptop, "other machines step back while one is open");
 }
@@ -509,12 +512,12 @@ fn a_refresh_keeps_what_is_open_and_makes_room_for_new_runs(cx: &mut TestAppCont
     };
     refresh(&bench, LIVE, cx);
     bench.press("cmd-j", cx);
-    assert_eq!(bench.view(cx), View::Machine("one"));
+    assert_eq!(bench.view(cx), View::Machine("one".into()));
     let camera = bench.camera(cx);
     refresh(&bench, &LIVE.replace("86", "91"), cx);
     assert_eq!(
         (bench.view(cx), bench.camera(cx)),
-        (View::Machine("one"), camera)
+        (View::Machine("one".into()), camera)
     );
 
     // Ten runs need more height than their machine. The next machine moves clear of them.
@@ -529,7 +532,7 @@ fn a_refresh_keeps_what_is_open_and_makes_room_for_new_runs(cx: &mut TestAppCont
     let start = LIVE.find(r#""runs": ["#).expect("the runs");
     let many = format!("{}\"runs\": [{}]}}", &LIVE[..start], runs.join(","));
     refresh(&bench, &many, cx);
-    assert_eq!(bench.view(cx), View::Machine("one"), "still open");
+    assert_eq!(bench.view(cx), View::Machine("one".into()), "still open");
     bench.press("escape", cx);
     bench.with(cx, |app, _, cx| {
         assert_eq!(app.read(cx).host().read(cx).connections().len(), 10);
@@ -566,11 +569,11 @@ fn a_probed_machine_shows_its_sessions_and_names_the_one_behind_the_strain() {
 
     let (run, strain) = fleet.run_behind_strain(build).expect("one stands out");
     assert_eq!(
-        (run.title, strain),
+        (run.title.as_str(), strain),
         (r#"Rebuild "search" index"#, telemetry::Strain::Cpu)
     );
     assert_eq!(
-        (run.workspace, run.branch, run.active_s),
+        (run.workspace.as_str(), run.branch.as_str(), run.active_s),
         ("search", "index-v2", Some(10))
     );
     assert!(
@@ -580,7 +583,7 @@ fn a_probed_machine_shows_its_sessions_and_names_the_one_behind_the_strain() {
     assert_eq!(run.place(), "Running rustc");
     let codex = fleet.runs_on("Build").nth(1).expect("two agents");
     assert_eq!(
-        (codex.title, codex.state.label()),
+        (codex.title.as_str(), codex.state.label()),
         ("Codex in home folder", "Open")
     );
 
@@ -656,4 +659,173 @@ fn the_probe_reads_this_computer() {
     assert!(available > 0.0 && available < report.total);
     assert!(report.cpu.is_some_and(|cpu| (0.0..=100.0).contains(&cpu)));
     assert!(report.disk.is_some_and(|disk| disk > 0.0));
+}
+fn refresh_bench(bench: &Bench, fleet: telemetry::Fleet, cx: &mut TestAppContext) {
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().clone();
+        host.update(cx, |host, cx| host.refresh(fleet, cx));
+    });
+    bench.rest(cx);
+    bench.with(cx, |app, _, cx| assert_geometry(app, cx));
+}
+
+#[gpui_kit::test]
+fn shuffled_host_replies_preserve_drag_selection_and_camera(cx: &mut TestAppContext) {
+    let bench = Bench::open(COMPACT, cx);
+    let hosts = hosts();
+    let mut snapshot = live::Snapshot::of(&hosts);
+    for host in &hosts {
+        snapshot.record(host, Ok(collect::parse_report(PROBED).unwrap()), 1020);
+    }
+    refresh_bench(&bench, snapshot.fleet(1020), cx);
+    let point = CanvasPoint::new(930., 390.);
+    let (canvas, run) = bench.with(cx, |app, window, cx| {
+        let host = app.read(cx).host().clone();
+        let ids = host.update(cx, |host, cx| {
+            let canvas = host.active_canvas_id(cx).unwrap();
+            let run = host
+                .placement_of(Subject::Run("Build/claude/410".into()))
+                .unwrap()
+                .clone();
+            host.move_placement(&canvas, &run, point, cx);
+            host.select_placement(Some(run.clone()), cx);
+            (canvas, run)
+        });
+        let view = app.read(cx).canvas().clone();
+        view.update(cx, |view, cx| view.focus_placement(&ids.1, window, cx));
+        ids
+    });
+    bench.rest(cx);
+    bench.press("cmd--", cx);
+    let camera = bench.camera(cx);
+    snapshot.record(&hosts[0], Ok(collect::parse_report(PROBED).unwrap()), 1035);
+    refresh_bench(&bench, snapshot.fleet(1035), cx);
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().read(cx);
+        assert_eq!(host.selected_placement_id(cx).as_ref(), Some(&run));
+        let cards = &host.owner(cx).canvas(&canvas).unwrap().placements;
+        assert_eq!(
+            cards
+                .iter()
+                .find(|p| p.placement_id == run)
+                .unwrap()
+                .position,
+            point
+        );
+    });
+    assert_eq!(bench.camera(cx), camera);
+    bench.press("enter", cx);
+    assert_eq!(bench.view(cx), View::Run("Build/claude/410".into()));
+}
+
+#[gpui_kit::test]
+fn unchanged_ids_can_move_between_machines(cx: &mut TestAppContext) {
+    use gpui_graph::{ConnectionEndpoint, ConnectionTarget};
+    let bench = Bench::open(WIDE, cx);
+    refresh_bench(&bench, snapshot(LIVE).fleet(1020), cx);
+    let changed = LIVE.replacen(r#""machine": "one""#, r#""machine": "two""#, 1);
+    refresh_bench(&bench, snapshot(&changed).fleet(1025), cx);
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().read(cx);
+        let assignments: Vec<_> = host
+            .connections()
+            .iter()
+            .filter_map(|wire| match (&wire.from, &wire.to) {
+                (
+                    ConnectionEndpoint::MachineNode { resource_id },
+                    ConnectionTarget::WorkAssignment { work_id },
+                ) if work_id == "r1" => Some(resource_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(assignments, ["two"]);
+    });
+}
+
+#[gpui_kit::test]
+fn changing_jobs_moves_the_preview_port_and_refresh_rechecks_fit(cx: &mut TestAppContext) {
+    let bench = Bench::open(COMPACT, cx);
+    bench.press("cmd-p", cx);
+    let port = |bench: &Bench, cx: &mut TestAppContext| {
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().read(cx);
+            let canvas = app.read(cx).canvas().read(cx);
+            let queue = host.placement_of(Subject::Queue).unwrap();
+            canvas
+                .resolved_wires()
+                .iter()
+                .find(|wire| wire.from.placement_id == *queue)
+                .unwrap()
+                .route
+                .start
+        })
+    };
+    let first = port(&bench, cx);
+    bench.with(cx, |_, window, cx| {
+        window.click("fleet-job-Build the docs", cx)
+    });
+    bench.rest(cx);
+    assert!(port(&bench, cx).y > first.y + 15.);
+    let mut changed = fleet();
+    changed.machines.reverse();
+    changed.runs.reverse();
+    changed
+        .machines
+        .iter_mut()
+        .find(|m| m.id == MINI)
+        .unwrap()
+        .link = Link::Offline { last_seen_s: 700 };
+    refresh_bench(&bench, changed.clone(), cx);
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().read(cx);
+        let preview = host.preview().unwrap();
+        assert_eq!(preview.job.title, "Build the docs");
+        assert_eq!(preview.machine.as_deref(), Some(LAPTOP));
+        assert_eq!(host.connections().len(), 10);
+    });
+    for m in &mut changed.machines {
+        m.cpu = None;
+    }
+    refresh_bench(&bench, changed, cx);
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().read(cx);
+        assert!(host.preview().unwrap().machine.is_none());
+        assert_eq!(host.connections().len(), 9);
+    });
+}
+
+#[test]
+fn duplicate_or_missing_identities_are_refused_and_old_activity_is_unknown() {
+    for bad in [
+        LIVE.replace("\"r2\"", "\"r1\""),
+        LIVE.replace("\"r2\"", "\"\""),
+        LIVE.replace("\"two\"", "\"one\""),
+    ] {
+        assert!(live::Snapshot::parse(&bad).is_err());
+    }
+    assert_eq!(
+        snapshot(LIVE).fleet(1700).run("r1").unwrap().state,
+        telemetry::RunState::NoWord
+    );
+}
+
+#[gpui_kit::test]
+fn removing_the_open_run_clears_only_its_selection_and_assignment(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.press("cmd-j", cx);
+    bench.with(cx, |_, window, cx| {
+        window.click("fleet-holder-index-rebuild", cx)
+    });
+    bench.rest(cx);
+    let mut next = fleet();
+    next.runs.retain(|r| r.id != INDEX_RUN);
+    refresh_bench(&bench, next, cx);
+    assert_eq!(bench.view(cx), View::Fleet);
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().read(cx);
+        assert!(host.selected_placement_id(cx).is_none());
+        assert_eq!(host.connections().len(), 8);
+    });
+    bench.press("cmd-j", cx);
+    assert_eq!(bench.view(cx), View::Machine(BUILD.into()));
 }

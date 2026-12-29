@@ -10,7 +10,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, rems,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, rems,
 };
 
 use crate::host::{FleetHost, Subject, View};
@@ -24,7 +25,7 @@ pub const MACHINE_WIDTH: f32 = 304.0;
 pub const RUN_WIDTH: f32 = 232.0;
 /// Heights before the cards are measured.
 pub const QUEUE_HEIGHT: f32 = 148.5;
-/// The preview leaves the first waiting job, halfway down its row below the header.
+/// The first preview leaves the first waiting job, halfway down its row below the header.
 pub const NEXT_JOB_PORT: f32 = 28.0 + 43.0 * 0.5;
 pub const MACHINE_HEIGHT: f32 = 114.0;
 pub const OFFLINE_HEIGHT: f32 = 50.0;
@@ -40,7 +41,7 @@ impl FleetHost {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let subject = self.subject(&args.placement.placement_id)?;
-        let card = match subject {
+        let card = match &subject {
             Subject::Queue => self.queue_card(args, cx),
             Subject::Machine(id) => {
                 let machine = self.fleet.machine(id)?;
@@ -82,8 +83,20 @@ impl FleetHost {
                     .dense(),
             );
         for (ix, job) in jobs.iter().enumerate() {
+            let selected = ix == self.selected_job;
             sheet = sheet.child(
                 v_flex()
+                    .id(SharedString::from(format!("fleet-job-{}", job.title)))
+                    .role(gpui_kit::Role::Button)
+                    .aria_label(format!("Preview capacity for {}", job.title))
+                    .tab_index(0)
+                    .on_click(cx.listener(move |host, _, _, cx| host.select_job(ix, cx)))
+                    .when(selected && previewing, |row| {
+                        row.bg(palette.active.opacity(0.1))
+                    })
+                    .hover(|row| row.bg(palette.hairline))
+                    .focus_visible(|row| row.bg(palette.active.opacity(0.2)))
+                    .test_support()
                     .relative()
                     .w_full()
                     .px(rems(0.5))
@@ -98,10 +111,19 @@ impl FleetHost {
                                 div()
                                     .flex_1()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(job.title),
+                                    .child(job.title.clone()),
                             )
-                            .when(ix == 0 && jobs.len() > 1, |line| {
-                                line.child(small("Next", &palette))
+                            .when(selected && jobs.len() > 1, |line| {
+                                line.child(small(
+                                    if previewing {
+                                        "Preview"
+                                    } else if ix == 0 {
+                                        "Next"
+                                    } else {
+                                        "Selected"
+                                    },
+                                    &palette,
+                                ))
                             }),
                     )
                     .child(small(
@@ -113,7 +135,7 @@ impl FleetHost {
                         ),
                         &palette,
                     ))
-                    .when(ix == 0, |row| {
+                    .when(selected, |row| {
                         row.child(socket(node, PortKey::Provider, NodeTone::Active, &palette))
                     }),
             );
@@ -134,12 +156,12 @@ impl FleetHost {
                             .label(if previewing {
                                 "Clear preview"
                             } else {
-                                "Preview placement"
+                                "Preview capacity"
                             })
                             .tooltip(if previewing {
                                 "Clear the preview (Esc)"
                             } else {
-                                "Check where the next job fits without starting it (⌘P)"
+                                "Compare memory, CPU and disk only. No job starts (⌘P)."
                             })
                             .on_click(cx.listener(|host, _, _, cx| host.toggle_preview(cx))),
                     ),
@@ -154,7 +176,7 @@ impl FleetHost {
         cx: &mut Context<Self>,
     ) -> SheetHeader {
         let health = machine.health();
-        let id = machine.id;
+        let id = machine.id.clone();
         // Quiet machines share one tint, so the strained one is the only plate that stands out.
         let tint = if health.is_strained() {
             level_color(health.level, cx)
@@ -163,10 +185,10 @@ impl FleetHost {
         } else {
             cx.theme().muted_foreground
         };
-        SheetHeader::new(node, machine_icon(machine.kind), machine.name)
+        SheetHeader::new(node, machine_icon(machine.kind), machine.name.clone())
             .tint(tint)
             .when(!machine.system.is_empty(), |header| {
-                header.meta(machine.system)
+                header.meta(machine.system.clone())
             })
             .trailing(
                 h_flex()
@@ -180,7 +202,7 @@ impl FleetHost {
                             .accessibility_label(format!("Open {}", machine.name))
                             .tooltip(format!("Open {} (Return)", machine.name))
                             .on_click(cx.listener(move |host, _, _, cx| {
-                                host.open(View::Machine(id), cx);
+                                host.open(View::Machine(id.clone()), cx);
                             })),
                     ),
             )
@@ -256,34 +278,37 @@ impl FleetHost {
         } else {
             NodeTone::Neutral
         };
-        NodeSheet::new(machine.id, format!("{}, {}", machine.name, health.label()))
-            .when(health.is_strained(), |sheet| {
-                sheet.outline(level_color(health.level, cx))
-            })
-            .corner_radius(CARD_RADIUS)
-            .selected(args.is_selected)
-            .child(self.machine_header(machine, node, cx))
-            .child(
-                h_flex()
-                    .relative()
-                    .w_full()
-                    .items_start()
-                    .px(rems(0.5))
-                    .pt(rems(0.25))
-                    .pb(rems(0.3125))
-                    .gap(rems(0.5625))
-                    .child(cpu)
-                    .child(div().w(rems(0.0625)).h(rems(3.375)).bg(palette.hairline))
-                    .child(memory),
-            )
-            .child(self.machine_footer(machine, &palette, cx))
-            // Centre both ends on the entire card, independent of its header and footer.
-            .children(
-                node.is_connected(&PortKey::Contents)
-                    .then(|| socket(node, PortKey::Contents, NodeTone::Active, &palette)),
-            )
-            .child(socket(node, PortKey::Provider, provider, &palette))
-            .into_any_element()
+        NodeSheet::new(
+            SharedString::from(machine.id.clone()),
+            format!("{}, {}", machine.name, health.label()),
+        )
+        .when(health.is_strained(), |sheet| {
+            sheet.outline(level_color(health.level, cx))
+        })
+        .corner_radius(CARD_RADIUS)
+        .selected(args.is_selected)
+        .child(self.machine_header(machine, node, cx))
+        .child(
+            h_flex()
+                .relative()
+                .w_full()
+                .items_start()
+                .px(rems(0.5))
+                .pt(rems(0.25))
+                .pb(rems(0.3125))
+                .gap(rems(0.5625))
+                .child(cpu)
+                .child(div().w(rems(0.0625)).h(rems(3.375)).bg(palette.hairline))
+                .child(memory),
+        )
+        .child(self.machine_footer(machine, &palette, cx))
+        // Centre both ends on the entire card, independent of its header and footer.
+        .children(
+            node.is_connected(&PortKey::Contents)
+                .then(|| socket(node, PortKey::Contents, NodeTone::Active, &palette)),
+        )
+        .child(socket(node, PortKey::Provider, provider, &palette))
+        .into_any_element()
     }
 
     /// Disk, cores and freshness, or how the next job would fit while a preview is open.
@@ -298,7 +323,7 @@ impl FleetHost {
             .text_size(rems(SMALL))
             .text_color(palette.ink_muted);
         if let Some(preview) = self.preview() {
-            let chosen = preview.machine == Some(machine.id);
+            let chosen = preview.machine.as_ref() == Some(&machine.id);
             let (icon, tint, text) = match telemetry::fit(machine, &preview.job) {
                 Fit::Fits { left, .. } => (
                     IconName::Check,
@@ -326,7 +351,7 @@ impl FleetHost {
                 .size(rems(0.6875))
                 .text_color(palette.ink_muted)
         };
-        let runs = self.fleet.runs_on(machine.id).count();
+        let runs = self.fleet.runs_on(&machine.id).count();
         footer
             .child(quiet(IconName::HardDrive))
             .child(match machine.disk_free {
@@ -356,27 +381,30 @@ impl FleetHost {
         let palette = CanvasPalette::of(cx);
         let node = args.node;
         let why = machine.absence().unwrap_or_default();
-        NodeSheet::new(machine.id, format!("{}, {why}", machine.name))
-            .tone(NodeTone::Unavailable)
-            .corner_radius(CARD_RADIUS)
-            .selected(args.is_selected)
-            .child(self.machine_header(machine, node, cx).without_rule())
-            .child(
-                // Align with the title after the dense header's inset, icon and gap.
-                small(why, &palette)
-                    .w_full()
-                    .h(rems(1.375))
-                    .pl(rems(2.0))
-                    .pr(rems(0.5))
-                    .truncate(),
-            )
-            .child(socket(
-                node,
-                PortKey::Provider,
-                NodeTone::Unavailable,
-                &palette,
-            ))
-            .into_any_element()
+        NodeSheet::new(
+            SharedString::from(machine.id.clone()),
+            format!("{}, {why}", machine.name),
+        )
+        .tone(NodeTone::Unavailable)
+        .corner_radius(CARD_RADIUS)
+        .selected(args.is_selected)
+        .child(self.machine_header(machine, node, cx).without_rule())
+        .child(
+            // Align with the title after the dense header's inset, icon and gap.
+            small(why, &palette)
+                .w_full()
+                .h(rems(1.375))
+                .pl(rems(2.0))
+                .pr(rems(0.5))
+                .truncate(),
+        )
+        .child(socket(
+            node,
+            PortKey::Provider,
+            NodeTone::Unavailable,
+            &palette,
+        ))
+        .into_any_element()
     }
 
     fn run_card(
@@ -389,8 +417,8 @@ impl FleetHost {
         palette.stale = strained(cx);
         let strain = self.strain_from(run);
         let blamed = strain.is_some();
-        let id = run.id;
-        let (icon, tint) = run_glyph(run.state, blamed, cx);
+        let id = SharedString::from(run.id.clone());
+        let (icon, tint) = run_glyph(run.state, strain, cx);
         let card = h_flex()
             .relative()
             .w_full()
@@ -407,7 +435,7 @@ impl FleetHost {
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
                             .line_height(rems(1.0625))
-                            .child(run.title),
+                            .child(run.title.clone()),
                     )
                     .child(small(run.place(), &palette).truncate()),
             )
@@ -427,7 +455,8 @@ impl FleetHost {
                                 _ if strain == Some(Strain::Cpu) => {
                                     format!("{:.0}% CPU", run.cpu.map_or(0.0, |cpu| cpu.value))
                                 }
-                                Some(memory) => held(memory.value),
+                                Some(memory) if memory.settled().is_some() => held(memory.value),
+                                Some(_) => "Unknown".into(),
                                 None => run.active_s.map_or("Unknown".into(), ago),
                             }),
                     )
@@ -457,10 +486,11 @@ impl FleetHost {
     }
 }
 
-pub fn run_glyph(state: RunState, blamed: bool, cx: &App) -> (IconName, Hsla) {
+pub fn run_glyph(state: RunState, strain: Option<Strain>, cx: &App) -> (IconName, Hsla) {
     let theme = cx.theme();
     match state {
-        _ if blamed => (IconName::MemoryStick, strained(cx)),
+        _ if strain == Some(Strain::Cpu) => (IconName::Cpu, strained(cx)),
+        _ if strain == Some(Strain::Memory) => (IconName::MemoryStick, strained(cx)),
         RunState::Running | RunState::Starting | RunState::Open => (IconName::Bot, theme.blue),
         RunState::Waiting => (IconName::Clock, theme.magenta),
         RunState::Idle => (IconName::Bot, theme.muted_foreground),

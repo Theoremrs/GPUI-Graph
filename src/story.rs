@@ -187,7 +187,7 @@ pub fn script() -> Vec<Beat> {
                     .expect("measured memory");
                 assert_eq!(available, 5.9);
                 assert!((job.memory - available - 2.1).abs() < 0.01);
-                assert_eq!(host.strained_machine().map(|m| m.id), Some(BUILD));
+                assert_eq!(host.strained_machine().map(|m| m.id.as_str()), Some(BUILD));
                 let bounds = app.canvas().read(cx).viewport_bounds().expect("drawn");
                 for (_, card) in app.canvas().read(cx).node_bounds() {
                     let (left, top) = (f32::from(bounds.left()), f32::from(bounds.top()));
@@ -203,12 +203,13 @@ pub fn script() -> Vec<Beat> {
                 // stack puts its middle run there. Only check the initial arrangement.
                 let cards = app.canvas().read(cx).node_bounds();
                 for machine in &host.fleet.machines {
-                    let card = cards[&journey.placement(Subject::Machine(machine.id), cx)];
-                    let mut runs = host.fleet.runs_on(machine.id);
+                    let card = cards[&journey.placement(Subject::Machine(machine.id.clone()), cx)];
+                    let mut runs = host.fleet.runs_on(&machine.id);
                     let Some(first) = runs.next() else { continue };
                     let last = runs.last().unwrap_or(first);
-                    let top = cards[&journey.placement(Subject::Run(first.id), cx)].y;
-                    let bottom = cards[&journey.placement(Subject::Run(last.id), cx)].bottom();
+                    let top = cards[&journey.placement(Subject::Run(first.id.clone()), cx)].y;
+                    let bottom =
+                        cards[&journey.placement(Subject::Run(last.id.clone()), cx)].bottom();
                     let offset = (top + bottom - card.y - card.bottom()) * 0.5;
                     assert!(
                         offset.abs() <= 1.5,
@@ -221,8 +222,8 @@ pub fn script() -> Vec<Beat> {
                     (BUILD, INDEX_RUN),
                     (RIG, "benchmarks"),
                 ] {
-                    let machine = journey.placement(Subject::Machine(machine), cx);
-                    let run = journey.placement(Subject::Run(run), cx);
+                    let machine = journey.placement(Subject::Machine(machine.into()), cx);
+                    let run = journey.placement(Subject::Run(run.into()), cx);
                     let wires = app.canvas().read(cx).resolved_wires();
                     let wire = wires
                         .iter()
@@ -241,9 +242,9 @@ pub fn script() -> Vec<Beat> {
             still: Some("02-strained-machine.png"),
             hold: 3.4,
             check: |journey, window, cx| {
-                assert_eq!(journey.view(cx), View::Machine(BUILD));
-                let machine = journey.placement(Subject::Machine(BUILD), cx);
-                let run = journey.placement(Subject::Run(INDEX_RUN), cx);
+                assert_eq!(journey.view(cx), View::Machine(BUILD.into()));
+                let machine = journey.placement(Subject::Machine(BUILD.into()), cx);
+                let run = journey.placement(Subject::Run(INDEX_RUN.into()), cx);
                 let nodes = journey.app.read(cx).canvas().read(cx).node_bounds();
                 let pane = window.find("fleet-pane").bounds();
                 for card in [&nodes[&machine], &nodes[&run]] {
@@ -263,7 +264,7 @@ pub fn script() -> Vec<Beat> {
             still: Some("03-responsible-run.png"),
             hold: 4.0,
             check: |journey, window, cx| {
-                assert_eq!(journey.view(cx), View::Run(INDEX_RUN));
+                assert_eq!(journey.view(cx), View::Run(INDEX_RUN.into()));
                 let fleet = &journey.app.read(cx).host().read(cx).fleet;
                 let run = fleet.run(INDEX_RUN).expect("index rebuild");
                 assert_eq!(run.memory.and_then(|v| v.settled()), Some(38.4));
@@ -290,7 +291,7 @@ pub fn script() -> Vec<Beat> {
                     now == home,
                     "the camera is back where it was: {home:?}, now {now:?}"
                 );
-                let run = journey.placement(Subject::Machine(BUILD), cx);
+                let run = journey.placement(Subject::Machine(BUILD.into()), cx);
                 let app = journey.app.read(cx);
                 assert_eq!(
                     app.host().read(cx).selected_placement_id(cx),
@@ -312,7 +313,10 @@ pub fn script() -> Vec<Beat> {
             hold: 4.6,
             check: |journey, window, cx| {
                 let host = journey.app.read(cx).host().read(cx);
-                assert_eq!(host.preview().and_then(|p| p.machine), Some(MINI));
+                assert_eq!(
+                    host.preview().and_then(|p| p.machine.as_deref()),
+                    Some(MINI)
+                );
                 let mini = host.fleet.machine(MINI).expect("Mac mini");
                 let job = &host.preview().expect("placement preview").job;
                 assert!(matches!(

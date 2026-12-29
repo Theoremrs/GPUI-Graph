@@ -1,7 +1,7 @@
 //! Connects the fleet to the graph: which card stands for what, how they are wired, what is open,
 //! and the placement preview.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 
 use gpui_graph::{
@@ -32,19 +32,19 @@ const ROW_GAP: f32 = 16.0;
 /// Space between runs on the same machine, the least the graph allows between any two cards.
 pub const RUN_ROW_GAP: f32 = 14.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Subject {
     Queue,
-    Machine(&'static str),
-    Run(&'static str),
+    Machine(String),
+    Run(String),
 }
 
 /// How far into the fleet the window is looking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
     Fleet,
-    Machine(&'static str),
-    Run(&'static str),
+    Machine(String),
+    Run(String),
 }
 
 /// A what-if for the next queued job. It exists only on this canvas.
@@ -52,7 +52,7 @@ pub enum View {
 pub struct Preview {
     pub job: Job,
     /// Where the job would go, when anything fits.
-    pub machine: Option<&'static str>,
+    pub machine: Option<String>,
     connection: Option<ConnectionId>,
 }
 
@@ -72,8 +72,10 @@ pub struct FleetHost {
     owner: GraphOwner,
     canvas_id: CanvasId,
     subjects: BTreeMap<PlacementId, Subject>,
+    moved: BTreeSet<PlacementId>,
     selected: Option<PlacementId>,
     view: View,
+    pub selected_job: usize,
     preview: Option<Preview>,
     lights: Lights,
 }
@@ -91,8 +93,10 @@ impl FleetHost {
             owner,
             canvas_id,
             subjects: BTreeMap::new(),
+            moved: BTreeSet::new(),
             selected: None,
             view: View::Fleet,
+            selected_job: 0,
             preview: None,
             lights: Lights::default(),
         };
@@ -101,36 +105,105 @@ impl FleetHost {
         host
     }
 
-    /// Show newer readings. Cards, camera, selection and the open view stay as they are; only a
-    /// machine or run that came or went lays the fleet out again.
-    pub fn refresh(&mut self, fleet: Fleet, cx: &mut Context<Self>) {
-        let cards = |fleet: &Fleet| -> Vec<(&'static str, bool)> {
-            let machines = fleet.machines.iter().map(|m| (m.id, m.is_online()));
-            let runs = fleet.runs.iter().map(|run| (run.id, true));
-            machines.chain(runs).collect()
-        };
+    /// Match by domain identity. Reply order is incidental, and an assignment
+    /// can change even if neither endpoint was added or removed.
+    pub fn refresh(&mut self, mut fleet: Fleet, cx: &mut Context<Self>) {
+        let machine_order: BTreeMap<_, _> = self
+            .fleet
+            .machines
+            .iter()
+            .enumerate()
+            .map(|(ix, m)| (m.id.as_str(), ix))
+            .collect();
+        let run_order: BTreeMap<_, _> = self
+            .fleet
+            .runs
+            .iter()
+            .enumerate()
+            .map(|(ix, r)| (r.id.as_str(), ix))
+            .collect();
+        fleet.machines.sort_by_key(|m| {
+            machine_order
+                .get(m.id.as_str())
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+        fleet
+            .runs
+            .sort_by_key(|r| run_order.get(r.id.as_str()).copied().unwrap_or(usize::MAX));
+        let changed = fleet.machines.len() != self.fleet.machines.len()
+            || fleet.runs.len() != self.fleet.runs.len()
+            || fleet
+                .machines
+                .iter()
+                .zip(&self.fleet.machines)
+                .any(|(a, b)| a.id != b.id || a.is_online() != b.is_online() || a.name != b.name)
+            || fleet
+                .runs
+                .iter()
+                .zip(&self.fleet.runs)
+                .any(|(a, b)| a.id != b.id || a.machine != b.machine || a.title != b.title);
+
         let previewing = self.preview.is_some();
         self.clear_preview();
-        if cards(&self.fleet) == cards(&fleet) {
-            self.fleet = fleet;
-        } else {
-            let selected = self.selected.as_ref().and_then(|id| self.subject(id));
-            let mut next = Self::new(fleet);
-            // The edge presenter reads this same map.
-            next.lights = Arc::clone(&self.lights);
-            next.selected = selected.and_then(|subject| next.placement_of(subject).cloned());
-            next.view = match self.view {
-                View::Machine(id) if next.fleet.machine(id).is_some() => self.view,
-                View::Run(id) if next.fleet.run(id).is_some() => self.view,
-                _ => View::Fleet,
-            };
-            *self = next;
+        self.fleet = fleet;
+        if self.selected_job >= self.fleet.queue.len() {
+            self.selected_job = 0;
+        }
+        if changed {
+            let stale: Vec<_> = self
+                .connections()
+                .iter()
+                .filter_map(|wire| {
+                    let (
+                        ConnectionEndpoint::MachineNode { resource_id },
+                        ConnectionTarget::WorkAssignment { work_id },
+                    ) = (&wire.from, &wire.to)
+                    else {
+                        return None;
+                    };
+                    self.fleet
+                        .run(work_id)
+                        .is_none_or(|r| r.machine != *resource_id)
+                        .then(|| wire.connection_id.clone())
+                })
+                .collect();
+            for id in stale {
+                self.owner
+                    .disconnect(&self.canvas_id, &id)
+                    .expect("in-memory assignment");
+            }
+            let removed: Vec<_> = self
+                .subjects
+                .iter()
+                .filter(|(_, subject)| match subject {
+                    Subject::Machine(id) => self.fleet.machine(id).is_none(),
+                    Subject::Run(id) => self.fleet.run(id).is_none(),
+                    Subject::Queue => false,
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in removed {
+                self.subjects.remove(&id);
+                self.moved.remove(&id);
+                self.owner
+                    .remove_placement(&self.canvas_id, &id)
+                    .expect("in-memory card");
+                if self.selected.as_ref() == Some(&id) {
+                    self.selected = None;
+                }
+            }
+            if self.open_machine().is_none() {
+                self.view = View::Fleet;
+            }
+            self.lay_out();
         }
         if previewing {
             self.toggle_preview(cx);
+        } else {
+            self.relight();
+            cx.notify();
         }
-        self.relight();
-        cx.notify();
     }
 
     /// Queue, machines and runs in three columns. Runs are centred on the machine they live on, so
@@ -153,15 +226,15 @@ impl FleetHost {
                 OFFLINE_HEIGHT
             };
             let port = height * 0.5;
-            let runs: Vec<&Run> = fleet.runs_on(machine.id).collect();
+            let runs: Vec<&Run> = fleet.runs_on(&machine.id).collect();
             let block = (runs.len() as f32 * (RUN_HEIGHT + RUN_ROW_GAP) - RUN_ROW_GAP).max(0.0);
             // More runs than fit beside one machine push it down, clear of the runs above.
             top += (runs_below - (top + port - block * 0.5)).max(0.0);
             self.place(
-                Subject::Machine(machine.id),
+                Subject::Machine(machine.id.clone()),
                 PlacementTarget::Machine {
-                    resource_id: machine.id.into(),
-                    label: machine.name.into(),
+                    resource_id: machine.id.clone(),
+                    label: machine.name.clone(),
                 },
                 CanvasPoint::new(machines_x, top),
             );
@@ -171,22 +244,27 @@ impl FleetHost {
             let mut run_y = top + port - block * 0.5;
             for run in runs {
                 self.place(
-                    Subject::Run(run.id),
+                    Subject::Run(run.id.clone()),
                     PlacementTarget::ActiveRun {
-                        run_id: run.id.into(),
-                        thread_title: run.title.into(),
+                        run_id: run.id.clone(),
+                        thread_title: run.title.clone(),
                     },
                     CanvasPoint::new(runs_x, run_y),
                 );
-                self.wire(
-                    RelationshipKind::AssignedTo,
-                    ConnectionEndpoint::MachineNode {
-                        resource_id: machine.id.into(),
-                    },
-                    ConnectionTarget::WorkAssignment {
-                        work_id: run.id.into(),
-                    },
-                );
+                let assigned = self.connections().iter().any(|wire| {
+                    matches!(&wire.to, ConnectionTarget::WorkAssignment { work_id } if *work_id == run.id)
+                });
+                if !assigned {
+                    self.wire(
+                        RelationshipKind::AssignedTo,
+                        ConnectionEndpoint::MachineNode {
+                            resource_id: machine.id.clone(),
+                        },
+                        ConnectionTarget::WorkAssignment {
+                            work_id: run.id.clone(),
+                        },
+                    );
+                }
                 run_y += RUN_HEIGHT + RUN_ROW_GAP;
             }
             if block > 0.0 {
@@ -205,6 +283,27 @@ impl FleetHost {
     }
 
     fn place(&mut self, subject: Subject, target: PlacementTarget, position: CanvasPoint) {
+        if let Some(id) = self.placement_of(subject.clone()).cloned() {
+            let current = self
+                .owner
+                .canvas(&self.canvas_id)
+                .unwrap()
+                .placements
+                .iter()
+                .find(|p| p.placement_id == id)
+                .unwrap();
+            let position = if self.moved.contains(&id) {
+                current.position
+            } else {
+                position
+            };
+            if current.position != position || current.target != target {
+                self.owner
+                    .update_external_reference(&self.canvas_id, &id, target, position)
+                    .expect("same reference");
+            }
+            return;
+        }
         let placement_id = self
             .owner
             .place_external_reference(&self.canvas_id, target, position)
@@ -225,7 +324,7 @@ impl FleetHost {
     }
 
     pub fn subject(&self, placement_id: &PlacementId) -> Option<Subject> {
-        self.subjects.get(placement_id).copied()
+        self.subjects.get(placement_id).cloned()
     }
 
     pub fn placement_of(&self, subject: Subject) -> Option<&PlacementId> {
@@ -235,8 +334,8 @@ impl FleetHost {
             .map(|(placement_id, _)| placement_id)
     }
 
-    pub const fn view(&self) -> View {
-        self.view
+    pub fn view(&self) -> View {
+        self.view.clone()
     }
 
     pub const fn preview(&self) -> Option<&Preview> {
@@ -245,10 +344,10 @@ impl FleetHost {
 
     /// The machine being looked at, directly or through one of its runs.
     pub fn open_machine(&self) -> Option<&Machine> {
-        match self.view {
+        match &self.view {
             View::Fleet => None,
             View::Machine(id) => self.fleet.machine(id),
-            View::Run(id) => self.fleet.machine(self.fleet.run(id)?.machine),
+            View::Run(id) => self.fleet.machine(&self.fleet.run(id)?.machine),
         }
     }
 
@@ -263,7 +362,7 @@ impl FleetHost {
 
     /// What this run is using too much of, if it is the one behind its machine's strain.
     pub fn strain_from(&self, run: &Run) -> Option<Strain> {
-        let machine = self.fleet.machine(run.machine)?;
+        let machine = self.fleet.machine(&run.machine)?;
         let (behind, strain) = self.fleet.run_behind_strain(machine)?;
         (behind.id == run.id).then_some(strain)
     }
@@ -280,15 +379,15 @@ impl FleetHost {
         match subject {
             Subject::Queue => true,
             Subject::Machine(id) => id != open.id,
-            Subject::Run(id) => self.fleet.run(id).is_none_or(|run| run.machine != open.id),
+            Subject::Run(id) => self.fleet.run(&id).is_none_or(|run| run.machine != open.id),
         }
     }
 
     pub fn open(&mut self, view: View, cx: &mut Context<Self>) {
-        let subject = match view {
+        let subject = match &view {
             View::Fleet => None,
-            View::Machine(id) => Some(Subject::Machine(id)),
-            View::Run(id) => Some(Subject::Run(id)),
+            View::Machine(id) => Some(Subject::Machine(id.clone())),
+            View::Run(id) => Some(Subject::Run(id.clone())),
         };
         if let Some(subject) = subject {
             self.selected = self.placement_of(subject).cloned();
@@ -301,9 +400,9 @@ impl FleetHost {
 
     /// Step out one level: run, machine, fleet. Then clear a preview. `false` when already out.
     pub fn step_back(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.view {
+        match &self.view {
             View::Run(id) => {
-                let machine = self.fleet.run(id).map(|run| run.machine);
+                let machine = self.fleet.run(id).map(|run| run.machine.clone());
                 self.open(machine.map_or(View::Fleet, View::Machine), cx);
             }
             View::Machine(_) => self.open(View::Fleet, cx),
@@ -317,14 +416,25 @@ impl FleetHost {
         true
     }
 
-    /// Compare the next job with every machine and draw where it would go. Nothing leaves this
+    /// Change the what-if without changing the queue or dispatching work.
+    pub fn select_job(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix >= self.fleet.queue.len() {
+            return;
+        }
+        self.selected_job = ix;
+        self.clear_preview();
+        self.toggle_preview(cx);
+    }
+
+    /// Compare the selected job with every machine and draw where it would go. Nothing leaves this
     /// process: the only change is one connection on this in-memory canvas.
     pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
         if self.preview.is_some() {
             self.clear_preview();
-        } else if let Some(job) = self.fleet.queue.first().cloned() {
-            let machine = best_place(&self.fleet.machines, &job).map(|machine| machine.id);
+        } else if let Some(job) = self.fleet.queue.get(self.selected_job).cloned() {
+            let machine = best_place(&self.fleet.machines, &job).map(|machine| machine.id.clone());
             let connection = machine
+                .clone()
                 .and_then(|id| self.placement_of(Subject::Machine(id)).cloned())
                 .map(|placement_id| {
                     self.wire(
@@ -367,7 +477,7 @@ impl FleetHost {
                 let light = match &connection.to {
                     ConnectionTarget::WorkAssignment { work_id } => {
                         let run = self.fleet.run(work_id);
-                        if run.is_some_and(|run| self.recedes(Subject::Run(run.id))) {
+                        if run.is_some_and(|run| self.recedes(Subject::Run(run.id.clone()))) {
                             Light::Receding
                         } else if run.is_some_and(|run| self.is_behind_strain(run)) {
                             Light::Strained
@@ -428,11 +538,11 @@ impl GraphCanvasHost for FleetHost {
         let is_strained = match self.subject(placement_id) {
             Some(Subject::Machine(id)) => self
                 .fleet
-                .machine(id)
+                .machine(&id)
                 .is_some_and(|machine| machine.health().is_strained()),
             Some(Subject::Run(id)) => self
                 .fleet
-                .run(id)
+                .run(&id)
                 .is_some_and(|run| self.is_behind_strain(run)),
             _ => false,
         };
@@ -470,7 +580,7 @@ impl GraphCanvasHost for FleetHost {
             return None;
         }
         let level = match self.subject(placement_id)? {
-            Subject::Machine(id) => self.fleet.machine(id)?.health().level,
+            Subject::Machine(id) => self.fleet.machine(&id)?.health().level,
             _ => Some(Level::Strained),
         };
         Some(level_color(level, cx))
@@ -479,7 +589,7 @@ impl GraphCanvasHost for FleetHost {
     fn node_size_hint(&self, placement: &CanvasPlacement, _: &App) -> Option<MeasuredNodeSize> {
         let (width, height) = match self.subject(&placement.placement_id)? {
             Subject::Queue => (QUEUE_WIDTH, QUEUE_HEIGHT),
-            Subject::Machine(id) if self.fleet.machine(id)?.is_online() => {
+            Subject::Machine(id) if self.fleet.machine(&id)?.is_online() => {
                 (MACHINE_WIDTH, MACHINE_HEIGHT)
             }
             Subject::Machine(_) => (MACHINE_WIDTH, OFFLINE_HEIGHT),
@@ -514,6 +624,7 @@ impl GraphCanvasHost for FleetHost {
             .move_placement(canvas_id, placement_id, position)
             .is_ok()
         {
+            self.moved.insert(placement_id.clone());
             cx.notify();
         }
     }

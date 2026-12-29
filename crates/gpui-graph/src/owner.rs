@@ -346,6 +346,48 @@ impl GraphOwner {
         self.commit_canvases(candidate)
     }
 
+    /// Refresh an external card's label and layout without changing its identity
+    /// or the endpoints of its connections. Returns false for a missing card,
+    /// a different resource or a target owned by the graph itself.
+    pub fn update_external_reference(
+        &mut self,
+        canvas_id: &CanvasId,
+        placement_id: &PlacementId,
+        target: PlacementTarget,
+        position: CanvasPoint,
+    ) -> Result<bool, GraphError> {
+        let mut candidate = self.canvases.clone();
+        let canvas = candidate
+            .canvases
+            .get_mut(canvas_id)
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
+        let Some(card) = canvas
+            .placements
+            .iter_mut()
+            .find(|p| p.placement_id == *placement_id)
+        else {
+            return Ok(false);
+        };
+        match (&card.target, &target) {
+            (
+                PlacementTarget::Machine { resource_id: a, .. },
+                PlacementTarget::Machine { resource_id: b, .. },
+            ) if a == b => {}
+            (
+                PlacementTarget::ActiveRun { run_id: a, .. },
+                PlacementTarget::ActiveRun { run_id: b, .. },
+            ) if a == b => {}
+            _ => return Ok(false),
+        }
+        card.target = target;
+        card.position = position;
+        candidate.next_seq += 1;
+        canvas.updated_seq = candidate.next_seq;
+        canvas.revision = canvas.revision.next();
+        self.commit_canvases(candidate)?;
+        Ok(true)
+    }
+
     /// Remove a placement from one canvas WITHOUT deleting the underlying object or saved result.
     pub fn remove_placement(
         &mut self,

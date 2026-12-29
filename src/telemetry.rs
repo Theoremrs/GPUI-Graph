@@ -73,7 +73,7 @@ impl Memory {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
     Connected,
     Offline {
@@ -81,7 +81,7 @@ pub enum Link {
     },
     /// It could not be asked, so nothing is known about it now.
     NoAccess {
-        why: &'static str,
+        why: String,
     },
 }
 
@@ -107,10 +107,10 @@ impl Kind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Machine {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: String,
+    pub name: String,
     pub kind: Kind,
-    pub system: &'static str,
+    pub system: String,
     pub link: Link,
     pub cores: u16,
     pub cpu: Option<Reading<f32>>,
@@ -193,25 +193,44 @@ impl Machine {
 
     /// Why nothing current is known, for a machine that is not connected.
     pub fn absence(&self) -> Option<String> {
-        match self.link {
+        match &self.link {
             Link::Connected => None,
             Link::Offline { last_seen_s } => {
-                Some(format!("Offline · last seen {}", ago(last_seen_s)))
+                Some(format!("Offline · last seen {}", ago(*last_seen_s)))
             }
-            Link::NoAccess { why } => Some(why.into()),
+            Link::NoAccess { why } => Some(why.clone()),
         }
     }
 
     /// Age of the newest reading, or how long ago the machine was last heard from.
     pub fn seconds_since_heard(&self) -> Option<u32> {
-        match self.link {
-            Link::Offline { last_seen_s } => Some(last_seen_s),
+        match &self.link {
+            Link::Offline { last_seen_s } => Some(*last_seen_s),
             Link::NoAccess { .. } => None,
             Link::Connected => [self.cpu, self.memory.available, self.disk_free]
                 .iter()
                 .flatten()
                 .map(|reading| reading.age_s)
                 .min(),
+        }
+    }
+
+    /// The most strained resource. Memory wins a tie between equal levels.
+    pub fn strain(&self) -> Option<Strain> {
+        if !self.is_online() {
+            return None;
+        }
+        let memory = self.memory.in_use().map(|value| MEMORY.level(value));
+        let cpu = self
+            .cpu
+            .and_then(|v| v.settled())
+            .map(|value| CPU.level(value));
+        if memory.max(cpu) < Some(Level::Strained) {
+            None
+        } else if memory >= cpu {
+            Some(Strain::Memory)
+        } else {
+            Some(Strain::Cpu)
         }
     }
 
@@ -268,7 +287,7 @@ impl Machine {
 /// Work waiting for a machine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
-    pub title: &'static str,
+    pub title: String,
     /// GB of memory it needs.
     pub memory: f32,
     pub cores: u16,
@@ -291,8 +310,8 @@ pub enum Fit {
 /// reading that is missing, old or estimated leaves the answer open.
 pub fn fit(machine: &Machine, job: &Job) -> Fit {
     if !machine.is_online() {
-        return Fit::No(match machine.link {
-            Link::NoAccess { why } => why.into(),
+        return Fit::No(match &machine.link {
+            Link::NoAccess { why } => why.clone(),
             _ => "Offline".into(),
         });
     }
@@ -356,7 +375,7 @@ pub fn best_place<'a>(
             Fit::Fits { in_use_after, .. } => Some((machine, in_use_after)),
             _ => None,
         })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.id.cmp(&b.0.id)))
         .map(|(machine, _)| machine)
 }
 
@@ -407,18 +426,18 @@ pub enum Speaker {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
-    pub id: &'static str,
-    pub machine: &'static str,
-    pub title: &'static str,
-    pub workspace: &'static str,
-    pub branch: &'static str,
-    pub agent: &'static str,
+    pub id: String,
+    pub machine: String,
+    pub title: String,
+    pub workspace: String,
+    pub branch: String,
+    pub agent: String,
     pub state: RunState,
-    pub started: &'static str,
+    pub started: String,
     /// Memory held by the run's processes, in GB.
     pub memory: Option<Reading<f32>>,
     /// The busiest program it has started, where that is reported.
-    pub doing: &'static str,
+    pub doing: String,
     /// Percent of the whole machine's CPU used by the run's processes.
     pub cpu: Option<Reading<f32>>,
     /// Seconds since it last did anything, where that is reported.
@@ -432,9 +451,9 @@ impl Run {
         if !self.doing.is_empty() {
             format!("Running {}", self.doing)
         } else if self.workspace.is_empty() {
-            self.agent.into()
+            self.agent.clone()
         } else if self.branch.is_empty() {
-            self.workspace.into()
+            self.workspace.clone()
         } else {
             format!("{} / {}", self.workspace, self.branch)
         }
@@ -449,15 +468,15 @@ pub enum Strain {
 }
 
 /// Whether a fleet was made up or read from real machines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
     Synthetic,
-    Live { from: &'static str },
+    Live { from: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fleet {
-    pub taken_at: &'static str,
+    pub taken_at: String,
     pub origin: Origin,
     pub machines: Vec<Machine>,
     pub runs: Vec<Run>,
@@ -473,22 +492,19 @@ impl Fleet {
         self.runs.iter().find(|run| run.id == id)
     }
 
-    pub fn runs_on<'a>(&'a self, machine: &'a str) -> impl Iterator<Item = &'a Run> {
+    pub fn runs_on<'a>(&'a self, machine: &str) -> impl Iterator<Item = &'a Run> {
         self.runs.iter().filter(move |run| run.machine == machine)
     }
 
     /// The run to look at first on a strained machine, when one stands out: it has the largest
     /// measured share of whatever is strained, and at least a quarter of what is in use.
     pub fn run_behind_strain(&self, machine: &Machine) -> Option<(&Run, Strain)> {
-        machine.health().is_strained().then_some(())?;
-        let memory = machine.memory.in_use().unwrap_or(0.0);
-        let cpu = machine.cpu.and_then(|cpu| cpu.settled()).unwrap_or(0.0);
-        let (strain, in_use) = if MEMORY.level(memory) >= CPU.level(cpu) {
-            (Strain::Memory, memory / 100.0 * machine.memory.total)
-        } else {
-            (Strain::Cpu, cpu)
+        let strain = machine.strain()?;
+        let in_use = match strain {
+            Strain::Memory => machine.memory.total - machine.memory.available?.settled()?,
+            Strain::Cpu => machine.cpu?.settled()?,
         };
-        self.runs_on(machine.id)
+        self.runs_on(&machine.id)
             .filter_map(|run| {
                 let share = match strain {
                     Strain::Memory => run.memory,
@@ -505,7 +521,7 @@ impl Fleet {
     pub fn other_memory(&self, machine: &Machine) -> Option<f32> {
         let used = machine.memory.total - machine.memory.available?.settled()?;
         let runs: f32 = self
-            .runs_on(machine.id)
+            .runs_on(&machine.id)
             .map(|run| run.memory?.settled())
             .sum::<Option<f32>>()?;
         (used >= runs).then_some(used - runs)
