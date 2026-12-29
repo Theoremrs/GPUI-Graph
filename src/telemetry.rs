@@ -309,11 +309,10 @@ pub enum Fit {
 /// Judge a job against memory, disk and CPU. One measured shortage settles it; short of that, any
 /// reading that is missing, old or estimated leaves the answer open.
 pub fn fit(machine: &Machine, job: &Job) -> Fit {
-    if !machine.is_online() {
-        return Fit::No(match &machine.link {
-            Link::NoAccess { why } => why.clone(),
-            _ => "Offline".into(),
-        });
+    match &machine.link {
+        Link::NoAccess { why } => return Fit::CannotTell(why.clone()),
+        Link::Offline { .. } => return Fit::No("Offline".into()),
+        Link::Connected => {}
     }
     let total = machine.memory.total;
     let mut unknown = Vec::new();
@@ -477,7 +476,7 @@ pub enum Origin {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fleet {
-    pub taken_at: String,
+    pub taken_at: Option<String>,
     pub origin: Origin,
     pub machines: Vec<Machine>,
     pub runs: Vec<Run>,

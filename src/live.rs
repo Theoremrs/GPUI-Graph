@@ -190,7 +190,7 @@ impl Snapshot {
             .map(|m| &m.id)
             .collect();
         Fleet {
-            taken_at: newest.map_or_else(|| "never".into(), seconds_of_day),
+            taken_at: newest.map(seconds_of_day),
             origin: Origin::Live {
                 from: self.from.clone(),
             },
@@ -255,6 +255,10 @@ impl LiveMachine {
                 .filter(|_| silent_for > u64::from(FRESH_FOR_S))
             {
                 Link::NoAccess { why: why.clone() }
+            } else if last.is_none() {
+                Link::NoAccess {
+                    why: "No readings yet".into(),
+                }
             } else if silent_for > OFFLINE_AFTER_S {
                 Link::Offline {
                     last_seen_s: u32::try_from(silent_for).unwrap_or(u32::MAX),

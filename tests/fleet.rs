@@ -1039,3 +1039,14 @@ fn the_queue_is_focusable_only_in_machines(cx: &mut TestAppContext) {
         assert!(app.host().read(cx).preview().is_none());
     });
 }
+
+#[test]
+fn an_empty_sample_history_does_not_invent_a_last_seen_time() {
+    let fleet = snapshot(READINGS).fleet(1020);
+    let machine = &fleet.machines[0];
+    assert!(fleet.taken_at.is_none());
+    assert_eq!(machine.absence().as_deref(), Some("No readings yet"));
+    assert_eq!(machine.seconds_since_heard(), None);
+    assert!(matches!(fit(machine, &fleet.queue[0]), Fit::CannotTell(_)));
+    assert!(best_place(&fleet.machines, &fleet.queue[0]).is_none());
+}

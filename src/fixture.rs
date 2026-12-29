@@ -45,7 +45,7 @@ fn turn(speaker: Speaker, at: &'static str, text: &'static str) -> Turn {
 
 pub fn fleet() -> Fleet {
     Fleet {
-        taken_at: "14:32".into(),
+        taken_at: Some("14:32".into()),
         origin: Origin::Synthetic,
         machines: machines(),
         runs: runs(),

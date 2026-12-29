@@ -381,30 +381,30 @@ impl FleetApp {
         let count = host.attention().len();
         let sample = fleet.origin == Origin::Synthetic;
         let history = host.history().is_some();
+        let machines = fleet.machines.len();
+        let runs = fleet.runs.len();
         let summary = format!(
-            "{online} of {} machines {}, {} runs",
-            fleet.machines.len(),
-            // A machine that refused a login may well be up.
-            match &fleet.origin {
-                Origin::Synthetic => "online",
-                Origin::Live { .. } => "connected",
-            },
-            fleet.runs.len()
+            "{online} of {machines} {} {}, {runs} {}",
+            if machines == 1 { "machine" } else { "machines" },
+            if sample { "online" } else { "connected" },
+            if runs == 1 { "run" } else { "runs" }
         );
         let (origin_icon, origin, spoken) = match &fleet.origin {
-            Origin::Synthetic => (
-                IconName::Clock,
-                format!("Sample data · {}", fleet.taken_at),
-                format!(
-                    "Sample at {}. No real machine, account or agent is connected",
-                    fleet.taken_at
-                ),
-            ),
-            Origin::Live { from } => (
-                IconName::Radio,
-                format!("From {from}, read at {}", fleet.taken_at),
-                format!("Real readings from {from}, last read at {}", fleet.taken_at),
-            ),
+            Origin::Synthetic => {
+                let time = fleet.taken_at.as_deref().expect("sample time");
+                (
+                    IconName::Clock,
+                    format!("Sample data · {time}"),
+                    format!("Sample at {time}. No real machine, account or agent is connected"),
+                )
+            }
+            Origin::Live { from } => {
+                let text = match &fleet.taken_at {
+                    Some(time) => format!("From {from}, read at {time}"),
+                    None => format!("{from} · No readings yet"),
+                };
+                (IconName::Radio, text.clone(), text)
+            }
         };
         let zoom = self
             .canvas
