@@ -10,6 +10,11 @@ description = "See where coding agents are running and which machines have room 
 [lints]
 workspace = true
 
+[features]
+default = ["fast"]
+fast = ["gpui-graph-canvas/fast"]
+upstream = ["gpui-graph-canvas/upstream"]
+
 [dependencies]
 gpui-graph-canvas.workspace = true
 gpui-graph.workspace = true
@@ -32,9 +37,9 @@ repository = "https://github.com/Theoremrs/GPUI-Graph"
 publish = false
 
 [workspace.dependencies]
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "assets", "component", "speech", "syntect", "x11", "web-threads"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["assets", "component", "speech", "syntect", "x11", "web-threads"] }
 gpui-graph = { path = "crates/gpui-graph" }
-gpui-graph-canvas = { path = "crates/gpui-graph-canvas" }
+gpui-graph-canvas = { path = "crates/gpui-graph-canvas", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

@@ -10,6 +10,11 @@ description = "Reusable, native GPUI spatial graph canvas with consumer node/edg
 [lints]
 workspace = true
 
+[features]
+default = ["fast"]
+fast = ["gpui-kit/gpui-fast"]
+upstream = ["gpui-kit/gpui-pre"]
+
 [dependencies]
 gpui-graph.workspace = true
 gpui-kit.workspace = true

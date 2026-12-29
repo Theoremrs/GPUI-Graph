@@ -517,6 +517,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         let (dx, dy) = match event.delta {
             ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
             ScrollDelta::Lines(l) => (l.x * 20.0, l.y * 20.0),
+            #[cfg(feature = "fast")]
             ScrollDelta::Pages(p) => {
                 // A page covers the graph viewport, excluding the host sidebar and chrome.
                 let Some(bounds) = self.viewport_bounds else {
