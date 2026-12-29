@@ -10,8 +10,8 @@ use std::collections::BinaryHeap;
 use crate::design::CanvasRect;
 use crate::model::CanvasPoint;
 
-/// Routes stop searching for detours beyond this many nodes, and wires stop getting separate lanes
-/// beyond this many sources; wires then draw direct and turn midway.
+/// Maximum cards in a single detour search, or distinct fans for separate lanes.
+/// Distant cards still participate in collision checks without enlarging the search grid.
 pub const MAX_ROUTED_OBSTACLES: usize = 96;
 
 /// Which edge of its node a wire leaves or enters.
@@ -142,8 +142,7 @@ impl WireRoute {
 
     /// Whether any part of the route enters the interior of `rect`.
     pub fn enters(&self, rect: &CanvasRect) -> bool {
-        let inner = inset(rect, 1.5);
-        self.sample().iter().any(|point| contains(&inner, *point))
+        Trace::new(self).enters(rect)
     }
 
     /// The point `share` (0..=1) of the way along the route, by length.
@@ -155,7 +154,8 @@ impl WireRoute {
 /// Route a wire from `start` to `end`.
 ///
 /// `own` holds the two endpoint nodes and `others` every unrelated node. The preferred shape is
-/// used when it stays outside all of them; otherwise the wire detours through free space.
+/// used when clear. Otherwise try up to four local detours, subject to
+/// [`MAX_ROUTED_OBSTACLES`]. If no clear route is found, return the direct wire.
 pub fn route_wire(
     start: WireEnd,
     end: WireEnd,
@@ -168,16 +168,87 @@ pub fn route_wire(
         EdgeRouting::Curve => direct_curve(start, end, metrics),
         EdgeRouting::Elbow => direct_elbow(start, end, metrics),
     };
-    let blocked = |route: &WireRoute| own.iter().chain(others).any(|rect| route.enters(rect));
-    if faces_forward(start, end, metrics) && !blocked(&direct) {
+    let trace = Trace::new(&direct);
+    if faces_forward(start, end, metrics)
+        && !own.iter().chain(others).any(|rect| trace.enters(rect))
+    {
         return direct;
     }
-    if own.len() + others.len() > MAX_ROUTED_OBSTACLES {
-        return direct;
+
+    // Seed the visibility grid with actual blockers. A new turn may reach another
+    // card, so check the rounded result against the entire scene before accepting it.
+    let mut local = Vec::new();
+    let mut blocked = trace;
+    for _ in 0..4 {
+        let previous = local.len();
+        for rect in others {
+            if blocked.enters(rect) && !local.contains(rect) {
+                if own.len() + local.len() >= MAX_ROUTED_OBSTACLES {
+                    return direct;
+                }
+                local.push(*rect);
+            }
+        }
+        if own.len() > MAX_ROUTED_OBSTACLES || (previous > 0 && previous == local.len()) {
+            break;
+        }
+        let Some(points) = detour(start, end, own, &local, metrics) else {
+            break;
+        };
+        let candidate = rounded(&points, metrics.corner_radius);
+        blocked = Trace::new(&candidate);
+        if !own.iter().chain(others).any(|rect| blocked.enters(rect)) {
+            return candidate;
+        }
     }
-    detour(start, end, own, others, metrics)
-        .map(|points| rounded(&points, metrics.corner_radius))
-        .unwrap_or(direct)
+    // A dense or impassable neighbourhood still has a bounded, deterministic fallback.
+    direct
+}
+
+/// Flatten each candidate once. Reject distant rectangles before testing individual
+/// chords, including thin blockers that fit entirely between two sample points.
+struct Trace {
+    points: Vec<CanvasPoint>,
+    bounds: CanvasRect,
+}
+
+impl Trace {
+    fn new(route: &WireRoute) -> Self {
+        let points = route.sample();
+        let (mut lo, mut hi) = (route.start, route.start);
+        for p in &points {
+            lo.x = lo.x.min(p.x);
+            lo.y = lo.y.min(p.y);
+            hi.x = hi.x.max(p.x);
+            hi.y = hi.y.max(p.y);
+        }
+        Self {
+            points,
+            bounds: CanvasRect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y),
+        }
+    }
+
+    fn enters(&self, rect: &CanvasRect) -> bool {
+        if !overlaps(&self.bounds, rect) {
+            return false;
+        }
+        let inner = inset(rect, 1.5_f32.min(rect.width.min(rect.height) * 0.25));
+        self.points.windows(2).any(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            if !crosses(&inner, a, b) {
+                return false;
+            }
+            if a.x == b.x || a.y == b.y {
+                return true;
+            }
+            // Clip the chord to the rectangle's open x and y intervals.
+            let x1 = (inner.x - a.x) / (b.x - a.x);
+            let x2 = (inner.right() - a.x) / (b.x - a.x);
+            let y1 = (inner.y - a.y) / (b.y - a.y);
+            let y2 = (inner.bottom() - a.y) / (b.y - a.y);
+            x1.min(x2).max(y1.min(y2)).max(0.) < x1.max(x2).min(y1.max(y2)).min(1.)
+        })
+    }
 }
 
 /// Whether the two ports face each other with room for a wire to turn between them.
@@ -600,10 +671,6 @@ fn towards(from: CanvasPoint, to: CanvasPoint, by: f32) -> CanvasPoint {
     }
 }
 
-fn contains(rect: &CanvasRect, point: CanvasPoint) -> bool {
-    point.x > rect.x && point.x < rect.right() && point.y > rect.y && point.y < rect.bottom()
-}
-
 fn overlaps(a: &CanvasRect, b: &CanvasRect) -> bool {
     a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
 }
@@ -650,6 +717,69 @@ mod tests {
             point: CanvasPoint::new(x, y),
             side: PortSide::Left,
         }
+    }
+
+    #[test]
+    fn distant_card_cannot_disable_local_detour() {
+        let own = [
+            CanvasRect::new(0., 0., 100., 80.),
+            CanvasRect::new(400., 0., 100., 80.),
+        ];
+        let (start, end) = (right(100., 40.), left(400., 40.));
+        let blocker = CanvasRect::new(200., -40., 100., 160.);
+        for style in [EdgeRouting::Curve, EdgeRouting::Elbow] {
+            let mut others = vec![blocker];
+            others.extend((0..93).map(|i| CanvasRect::new(1200., i as f32 * 100., 80., 80.)));
+            let route =
+                |cards: &[_]| route_wire(start, end, &own, cards, style, RoutingMetrics::default());
+            let before = route(&others);
+            assert!(!before.enters(&blocker));
+            others.push(CanvasRect::new(2200., 9200., 80., 80.));
+            others.reverse();
+            let after = route(&others);
+            assert!(
+                !after.enters(&blocker),
+                "97th card disabled {style:?} detour"
+            );
+            assert_eq!(before, after);
+            assert_eq!((after.start, after.end()), (start.point, end.point));
+        }
+    }
+
+    #[test]
+    fn too_many_actual_blockers_keep_the_direct_fallback() {
+        let (start, end) = (right(0., 40.), left(2000., 40.));
+        let cards: Vec<_> = (0..=MAX_ROUTED_OBSTACLES)
+            .map(|i| CanvasRect::new(50. + 18. * i as f32, 0., 12., 80.))
+            .collect();
+        let metrics = RoutingMetrics::default();
+        assert_eq!(
+            route_wire(start, end, &[], &cards, EdgeRouting::Elbow, metrics),
+            direct_elbow(start, end, metrics)
+        );
+    }
+
+    #[test]
+    fn a_new_turn_can_recruit_a_second_blocker() {
+        let (start, end) = (right(100., 40.), left(400., 40.));
+        let first = CanvasRect::new(200., -40., 100., 160.);
+        let route = |others: &[_]| {
+            route_wire(
+                start,
+                end,
+                &[],
+                others,
+                EdgeRouting::Elbow,
+                RoutingMetrics::default(),
+            )
+        };
+        let turn = route(&[first]).point_at(0.5);
+        let second = CanvasRect::new(turn.x - 10., turn.y - 9., 20., 18.);
+        assert!(route(&[first]).enters(&second));
+        let result = route(&[first, second]);
+        assert!(!result.enters(&first) && !result.enters(&second));
+        assert_eq!(result, route(&[second, first]));
+        assert!(route(&[]).enters(&CanvasRect::new(102., 30., 1., 20.)));
     }
 
     #[test]
