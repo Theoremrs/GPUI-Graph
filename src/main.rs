@@ -7,6 +7,7 @@ mod cards;
 mod collect;
 mod film;
 mod fixture;
+mod history;
 mod host;
 mod live;
 mod look;

@@ -55,7 +55,7 @@ impl FleetHost {
         let palette = CanvasPalette::of(cx);
         let id = machine.id.clone();
         let step =
-            |key: &'static str, label: SharedString| Button::new(key).xsmall().ghost().label(label);
+            |key: &'static str, label: SharedString| Button::new(key).small().ghost().label(label);
         h_flex()
             .h(rems(2.0))
             .flex_shrink_0()
@@ -63,10 +63,18 @@ impl FleetHost {
             .gap(rems(0.125))
             .text_color(palette.ink_muted)
             .child(
-                step("fleet-back", "Fleet".into())
-                    .icon(IconName::ArrowLeft)
-                    .tooltip("Back to the fleet")
-                    .on_click(cx.listener(|host, _, _, cx| host.open(View::Fleet, cx))),
+                step(
+                    "fleet-back",
+                    if self.history().is_some() {
+                        "History"
+                    } else {
+                        "Fleet"
+                    }
+                    .into(),
+                )
+                .icon(IconName::ArrowLeft)
+                .tooltip("Back to the fleet")
+                .on_click(cx.listener(|host, _, _, cx| host.open(View::Fleet, cx))),
             )
             .when(run.is_some(), |trail| {
                 trail
@@ -298,6 +306,39 @@ impl FleetHost {
         })
     }
 
+    fn checkout_detail(&self, run: &Run, cx: &mut Context<Self>) -> Option<Div> {
+        if self.fleet.origin != telemetry::Origin::Synthetic {
+            return None;
+        }
+        let (branch, entry) = crate::history::checkout(&run.id)?;
+        let palette = CanvasPalette::of(cx);
+        let related = branch.checkouts.iter().find(|other| other.run != run.id);
+        let revision = entry
+            .commit
+            .map_or_else(|| "Commit unverified".to_owned(), |c| format!("Commit {c}"));
+        Some(
+            v_flex()
+                .gap_1()
+                .child(section("Sample checkout", &palette))
+                .child(div().child(revision))
+                .when_some(related, |part, other| {
+                    let other_run = self.fleet.run(other.run).expect("sample checkout");
+                    part.child(
+                        div().child("Same branch · shared revision and dependency unverified"),
+                    )
+                    .child(
+                        Button::new("fleet-related")
+                            .small()
+                            .outline()
+                            .label(other_run.title.clone())
+                            .on_click(cx.listener(move |host, _, _, cx| {
+                                host.open(View::Run(other.run.into()), cx)
+                            })),
+                    )
+                }),
+        )
+    }
+
     fn run_detail(&self, run: &Run, machine: &Machine, cx: &mut Context<Self>) -> Div {
         let palette = CanvasPalette::of(cx);
         let (icon, tint) = run_glyph(run.state, self.strain_from(run), cx);
@@ -321,13 +362,13 @@ impl FleetHost {
             .children(self.strain_from(run).map(|strain| {
                 let share = match strain {
                     Strain::Memory => format!(
-                        "Holds {} of the {} GB on {}",
+                        "{} of {} GB on {}",
                         gb(held.unwrap_or(0.0)),
                         gb(machine.memory.total),
                         machine.name,
                     ),
                     Strain::Cpu => format!(
-                        "Uses {:.0}% of the CPU on {}",
+                        "{:.0}% CPU on {}",
                         run.cpu.map_or(0.0, |cpu| cpu.value),
                         machine.name,
                     ),
@@ -337,7 +378,7 @@ impl FleetHost {
                     .p(rems(0.5))
                     .rounded(cx.theme().radius)
                     .bg(strained(cx).opacity(0.10))
-                    .child(format!("{share}, the largest reported share."))
+                    .child(format!("{share} · largest reported share"))
                     .test_support()
             }))
             .child(
@@ -383,6 +424,7 @@ impl FleetHost {
                         &palette,
                     )),
             )
+            .children(self.checkout_detail(run, cx))
             .child(
                 v_flex()
                     .id("fleet-thread")

@@ -17,7 +17,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex, v_flex,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, StyledExt as _, TitleBar, h_flex, v_flex,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -41,7 +41,9 @@ actions!(
     [
         StepBack,
         PreviewPlacement,
-        OpenStrained,
+        NextAttention,
+        ShowHistory,
+        ShowMachines,
         ZoomIn,
         ZoomOut,
         FitFleet,
@@ -54,8 +56,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", StepBack, None),
         KeyBinding::new("cmd-p", PreviewPlacement, None),
         KeyBinding::new("ctrl-p", PreviewPlacement, None),
-        KeyBinding::new("cmd-j", OpenStrained, None),
-        KeyBinding::new("ctrl-j", OpenStrained, None),
+        KeyBinding::new("cmd-1", ShowMachines, None),
+        KeyBinding::new("cmd-2", ShowHistory, None),
+        KeyBinding::new("cmd-j", NextAttention, None),
+        KeyBinding::new("ctrl-j", NextAttention, None),
         KeyBinding::new("cmd-=", ZoomIn, None),
         KeyBinding::new("cmd--", ZoomOut, None),
         KeyBinding::new("cmd-0", FitFleet, None),
@@ -117,6 +121,7 @@ fn profile(compact: bool) -> DesignProfile {
         label: "Fleet".into(),
         minimap_width_px,
         minimap_height_px,
+        semantic_zoom_compact_threshold: 0.87,
         row_gap_expr: DesignExpression::constant(RUN_ROW_GAP),
         ..DesignProfile::compact_task()
     }
@@ -130,6 +135,7 @@ pub struct FleetApp {
     pane_focus: FocusHandle,
     shown: View,
     home: Option<Home>,
+    other_camera: Option<Home>,
     glide: Option<Glide>,
     last_tick: Option<Instant>,
     /// Off while a recorder or test steps the camera itself.
@@ -173,6 +179,7 @@ impl FleetApp {
             pane_focus: cx.focus_handle(),
             shown: View::Fleet,
             home: None,
+            other_camera: None,
             glide: None,
             last_tick: None,
             real_time: true,
@@ -213,6 +220,42 @@ impl FleetApp {
         });
     }
 
+    fn camera(&self, cx: &App) -> Home {
+        let canvas = self.canvas.read(cx);
+        Home {
+            transform: canvas.transform(),
+            framed_in: canvas
+                .viewport_bounds()
+                .filter(|_| canvas.frames_whole_graph())
+                .map(|b| (b.size.width.into(), b.size.height.into())),
+        }
+    }
+
+    fn project(&mut self, history: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.host.read(cx);
+        if host.history().is_some() == history || host.fleet.origin != Origin::Synthetic {
+            return;
+        }
+        let camera = self.home.take().unwrap_or_else(|| self.camera(cx));
+        let other = self.other_camera.replace(camera);
+        self.glide = None;
+        self.shown = View::Fleet;
+        self.host
+            .update(cx, |host, cx| host.show_history(history, cx));
+        self.canvas.update(cx, |canvas, cx| {
+            canvas.invalidate_node_sizes(cx);
+            canvas.set_show_corner_minimap(true, cx);
+            match other {
+                Some(home) => match home.framed_in {
+                    Some(size) => canvas.resume_framing(home.transform, size, cx),
+                    None => canvas.set_transform(home.transform, cx),
+                },
+                None => canvas.reset_transform(cx),
+            }
+        });
+        self.recover_focus(window, cx);
+    }
+
     /// Follow a change of view with the camera and the focus, before this frame is laid out.
     fn follow_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.host.read(cx).view();
@@ -234,14 +277,7 @@ impl FleetApp {
             return;
         }
         if was == View::Fleet {
-            let canvas = self.canvas.read(cx);
-            self.home = Some(Home {
-                transform: canvas.transform(),
-                framed_in: canvas
-                    .viewport_bounds()
-                    .filter(|_| canvas.frames_whole_graph())
-                    .map(|bounds| (bounds.size.width.into(), bounds.size.height.into())),
-            });
+            self.home = Some(self.camera(cx));
         }
         if let Some(target) = self.machine_framing(window, cx) {
             self.glide_to(target, None, cx);
@@ -342,11 +378,9 @@ impl FleetApp {
         let host = self.host.read(cx);
         let fleet = &host.fleet;
         let online = fleet.machines.iter().filter(|m| m.is_online()).count();
-        let strained_count = fleet
-            .machines
-            .iter()
-            .filter(|m| m.health().is_strained())
-            .count();
+        let count = host.attention().len();
+        let sample = fleet.origin == Origin::Synthetic;
+        let history = host.history().is_some();
         let summary = format!(
             "{online} of {} machines {}, {} runs",
             fleet.machines.len(),
@@ -388,16 +422,50 @@ impl FleetApp {
                     .text_color(palette.ink)
                     .child("Fleet"),
             )
-            .child(div().truncate().child(summary))
-            .when(strained_count > 0, |bar| {
+            .when(sample, |bar| {
+                bar.child(
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            Button::new("fleet-machines")
+                                .small()
+                                .ghost()
+                                .label("Machines")
+                                .selected(!history)
+                                .tooltip("Machines (⌘1)")
+                                .on_click(
+                                    cx.listener(|app, _, window, cx| {
+                                        app.project(false, window, cx)
+                                    }),
+                                ),
+                        )
+                        .child(
+                            Button::new("fleet-history")
+                                .small()
+                                .ghost()
+                                .label("History")
+                                .selected(history)
+                                .tooltip("Sample conversations and checkouts (⌘2)")
+                                .on_click(
+                                    cx.listener(|app, _, window, cx| app.project(true, window, cx)),
+                                ),
+                        ),
+                )
+            })
+            .when(!self.compact, |bar| {
+                bar.child(div().truncate().child(summary))
+            })
+            .when(count > 0, |bar| {
                 bar.child(
                     Button::new("fleet-open-strained")
-                        .xsmall()
+                        .small()
                         .ghost()
                         .icon(Icon::new(IconName::TriangleAlert).text_color(strained(cx)))
-                        .label(format!("{strained_count} strained"))
-                        .tooltip("Open the strained machine (⌘J)")
-                        .on_click(cx.listener(|app, _, _, cx| app.open_strained(cx))),
+                        .label(format!("Needs attention · {count}"))
+                        .tooltip(
+                            "Next strained machine, waiting conversation or offline machine (⌘J)",
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| app.next_attention(cx))),
                 )
             })
             .child(div().flex_1())
@@ -414,12 +482,8 @@ impl FleetApp {
             .child(zoom)
     }
 
-    fn open_strained(&mut self, cx: &mut Context<Self>) {
-        self.host.update(cx, |host, cx| {
-            if let Some(id) = host.strained_machine().map(|machine| machine.id.clone()) {
-                host.open(View::Machine(id), cx);
-            }
-        });
+    fn next_attention(&mut self, cx: &mut Context<Self>) {
+        self.host.update(cx, |host, cx| host.next_attention(cx));
     }
 }
 
@@ -445,15 +509,22 @@ impl Render for FleetApp {
             .size_full()
             .bg(background)
             .text_color(foreground)
-            .on_action(cx.listener(|app, _: &StepBack, _, cx| {
-                app.host.update(cx, |host, cx| {
-                    host.step_back(cx);
-                });
+            .on_action(
+                cx.listener(|app, _: &ShowHistory, window, cx| app.project(true, window, cx)),
+            )
+            .on_action(
+                cx.listener(|app, _: &ShowMachines, window, cx| app.project(false, window, cx)),
+            )
+            .on_action(cx.listener(|app, _: &StepBack, window, cx| {
+                if !app.host.update(cx, |host, cx| host.step_back(cx)) {
+                    app.project(false, window, cx);
+                }
             }))
-            .on_action(cx.listener(|app, _: &PreviewPlacement, _, cx| {
+            .on_action(cx.listener(|app, _: &PreviewPlacement, window, cx| {
+                app.project(false, window, cx);
                 app.host.update(cx, |host, cx| host.toggle_preview(cx));
             }))
-            .on_action(cx.listener(|app, _: &OpenStrained, _, cx| app.open_strained(cx)))
+            .on_action(cx.listener(|app, _: &NextAttention, _, cx| app.next_attention(cx)))
             .on_action(cx.listener(|app, _: &ZoomIn, _, cx| {
                 app.canvas.update(cx, |canvas, cx| canvas.zoom_by(1.18, cx));
             }))

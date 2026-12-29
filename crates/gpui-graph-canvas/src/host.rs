@@ -66,6 +66,13 @@ pub trait GraphCanvasHost: Sized + 'static {
     /// Currently open [`CanvasId`], or `None` when displaying the graph home/landing state.
     fn active_canvas_id(&self, cx: &App) -> Option<CanvasId>;
 
+    /// The drawing to display and navigate. A host can project another layout
+    /// or subset of the same graph while retaining placement IDs and focus.
+    /// Route moves to that projection in [`Self::move_placement`] as well.
+    fn display_canvas<'a>(&'a self, id: &CanvasId, cx: &'a App) -> Option<&'a CanvasRecord> {
+        self.owner(cx).canvas(id)
+    }
+
     /// Currently active/running placement on the canvas (tracked when active-node following is on).
     fn active_placement_id(&self, _cx: &App) -> Option<PlacementId> {
         None

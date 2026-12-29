@@ -13,6 +13,8 @@ mod cards;
 mod collect;
 #[path = "../src/fixture.rs"]
 mod fixture;
+#[path = "../src/history.rs"]
+mod history;
 #[path = "../src/host.rs"]
 mod host;
 #[path = "../src/live.rs"]
@@ -828,4 +830,53 @@ fn removing_the_open_run_clears_only_its_selection_and_assignment(cx: &mut TestA
     });
     bench.press("cmd-j", cx);
     assert_eq!(bench.view(cx), View::Machine(BUILD.into()));
+}
+
+#[gpui_kit::test]
+fn attention_cycles_through_exceptions(cx: &mut TestAppContext) {
+    let bench = Bench::open(COMPACT, cx);
+    for view in [
+        View::Machine(BUILD.into()),
+        View::Run("onboarding-copy".into()),
+        View::Machine(RIG.into()),
+        View::Machine(BUILD.into()),
+    ] {
+        bench.press("cmd-j", cx);
+        assert_eq!(bench.view(cx), view);
+    }
+}
+
+#[gpui_kit::test]
+fn history_follows_a_related_conversation_and_preserves_manual_zoom(cx: &mut TestAppContext) {
+    let bench = Bench::open(COMPACT, cx);
+    bench.press("cmd--", cx);
+    let home = bench.camera(cx);
+    bench.press("cmd-j", cx);
+    bench.with(cx, |_, window, cx| {
+        window.click("fleet-holder-index-rebuild", cx)
+    });
+    bench.rest(cx);
+    bench.press("cmd-2", cx);
+    bench.press("enter", cx);
+    assert_eq!(bench.view(cx), View::Run(INDEX_RUN.into()));
+    bench.with(cx, |_, window, cx| window.click("fleet-related", cx));
+    bench.rest(cx);
+    assert_eq!(bench.view(cx), View::Run(history::BENCHMARKS.into()));
+    bench.press("escape", cx);
+    bench.press("cmd-1", cx);
+    assert_eq!(bench.camera(cx), home);
+    bench.with(cx, |app, window, cx| {
+        assert_geometry(app, cx);
+        let app = app.read(cx);
+        let host = app.host().read(cx);
+        let run = host
+            .placement_of(Subject::Run(history::BENCHMARKS.into()))
+            .unwrap();
+        assert_eq!(
+            app.canvas().read(cx).focused_placement(window).as_ref(),
+            Some(run)
+        );
+    });
+    bench.press("enter", cx);
+    assert_eq!(bench.view(cx), View::Run(history::BENCHMARKS.into()));
 }

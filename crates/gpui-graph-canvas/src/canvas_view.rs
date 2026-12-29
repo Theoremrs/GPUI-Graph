@@ -247,6 +247,14 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         self.camera_moved_by_hand(cx);
     }
 
+    /// Discard only sizing information when the host changes a card's
+    /// representation. Its focus handle and the camera stay intact.
+    pub fn invalidate_node_sizes(&mut self, cx: &mut Context<Self>) {
+        self.measured_nodes.clear();
+        self.fitted_viewport = None;
+        cx.notify();
+    }
+
     /// Frame the whole graph when a [`CameraFit`] is set, otherwise return to 100% at the origin.
     pub fn reset_transform(&mut self, cx: &mut Context<Self>) {
         if self.camera_fit.is_some() {
@@ -584,7 +592,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             let pid = focused_node.or_else(|| h.selected_placement_id(cx));
             let pos = cid
                 .as_ref()
-                .and_then(|c| h.owner(cx).canvas(c))
+                .and_then(|c| h.display_canvas(c, cx))
                 .and_then(|rec| {
                     pid.as_ref().and_then(|target| {
                         rec.placements
@@ -1023,7 +1031,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             .gap_0p5()
             .child(
                 Button::new("gwb-zoom-out")
-                    .xsmall()
+                    .small()
                     .ghost()
                     .icon(IconName::Minus)
                     .accessibility_label("Zoom out")
@@ -1032,7 +1040,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             )
             .child(
                 Button::new("gwb-zoom-reset")
-                    .xsmall()
+                    .small()
                     .ghost()
                     .label(format!("{zoom_pct}%"))
                     .accessibility_label(reset_label)
@@ -1041,7 +1049,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             )
             .child(
                 Button::new("gwb-zoom-in")
-                    .xsmall()
+                    .small()
                     .ghost()
                     .icon(IconName::Plus)
                     .accessibility_label("Zoom in")
@@ -1357,7 +1365,7 @@ impl<H: GraphCanvasHost> Render for GraphCanvasView<H> {
         };
         let canvas_rec = active_cid
             .as_ref()
-            .and_then(|cid| self.host.read(cx).owner(cx).canvas(cid).cloned());
+            .and_then(|cid| self.host.read(cx).display_canvas(cid, cx).cloned());
 
         let top_chrome = if collapsed {
             None

@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 
 use gpui_graph::{
-    CanvasId, CanvasPlacement, CanvasPoint, ConnectionEndpoint, ConnectionId, ConnectionTarget,
-    DependencyAvailability, GraphConnection, GraphOwner, MeasuredNodeSize, OperationRegistry,
-    PlacementId, PlacementTarget, RelationshipKind,
+    CanvasId, CanvasPlacement, CanvasPoint, CanvasRecord, ConnectionEndpoint, ConnectionId,
+    ConnectionTarget, DependencyAvailability, GraphConnection, GraphOwner, MeasuredNodeSize,
+    OperationRegistry, PlacementId, PlacementTarget, RelationshipKind,
 };
 use gpui_graph_canvas::{
     CanvasCaption, CanvasPalette, EdgeDecoration, EdgeEmphasis, EdgeLabelPolicy,
@@ -20,8 +20,9 @@ use crate::cards::{
     MACHINE_HEIGHT, MACHINE_WIDTH, NEXT_JOB_PORT, OFFLINE_HEIGHT, QUEUE_HEIGHT, QUEUE_WIDTH,
     RUN_HEIGHT, RUN_WIDTH,
 };
+use crate::history::History;
 use crate::look::{level_color, strained};
-use crate::telemetry::{Fleet, Job, Level, Machine, Run, RunState, Strain, best_place};
+use crate::telemetry::{Fleet, Job, Level, Machine, Origin, Run, RunState, Strain, best_place};
 
 const QUEUE_ID: &str = "queue";
 /// Clear of the margin the graph keeps around its origin, so no card is moved.
@@ -76,6 +77,8 @@ pub struct FleetHost {
     selected: Option<PlacementId>,
     view: View,
     pub selected_job: usize,
+    history: Option<History>,
+    in_history: bool,
     preview: Option<Preview>,
     lights: Lights,
 }
@@ -97,6 +100,8 @@ impl FleetHost {
             selected: None,
             view: View::Fleet,
             selected_job: 0,
+            history: None,
+            in_history: false,
             preview: None,
             lights: Lights::default(),
         };
@@ -108,6 +113,8 @@ impl FleetHost {
     /// Match by domain identity. Reply order is incidental, and an assignment
     /// can change even if neither endpoint was added or removed.
     pub fn refresh(&mut self, mut fleet: Fleet, cx: &mut Context<Self>) {
+        self.in_history = false;
+        self.history = None;
         let machine_order: BTreeMap<_, _> = self
             .fleet
             .machines
@@ -323,6 +330,74 @@ impl FleetHost {
             .connection_id
     }
 
+    pub fn history(&self) -> Option<&History> {
+        self.history.as_ref().filter(|_| self.in_history)
+    }
+
+    pub fn show_history(&mut self, show: bool, cx: &mut Context<Self>) {
+        if show == self.in_history || self.fleet.origin != Origin::Synthetic {
+            return;
+        }
+        self.clear_preview();
+        if show && self.history.is_none() {
+            let canvas = self.owner.canvas(&self.canvas_id).unwrap().clone();
+            self.history = Some(History::project(canvas, &self.fleet, &mut self.owner));
+        }
+        if !show
+            && let Some(entry) = self
+                .selected
+                .as_ref()
+                .and_then(|id| self.history()?.groups.get(id))
+        {
+            self.selected = self
+                .placement_of(Subject::Run(entry.checkouts[0].run.into()))
+                .cloned();
+        }
+        self.in_history = show;
+        self.open(View::Fleet, cx);
+    }
+
+    /// Priority order for repeated visits. An offline machine represents its
+    /// silent runs once, rather than reporting a new blocker for each one.
+    pub fn attention(&self) -> Vec<View> {
+        let mut machines: Vec<_> = self
+            .fleet
+            .machines
+            .iter()
+            .filter(|m| m.strain().is_some())
+            .collect();
+        machines.sort_by_key(|m| std::cmp::Reverse(m.health().level));
+        machines
+            .into_iter()
+            .map(|m| View::Machine(m.id.clone()))
+            .chain(
+                self.fleet
+                    .runs
+                    .iter()
+                    .filter(|r| r.state == RunState::NeedsYou)
+                    .map(|r| View::Run(r.id.clone())),
+            )
+            .chain(
+                self.fleet
+                    .machines
+                    .iter()
+                    .filter(|m| !m.is_online())
+                    .map(|m| View::Machine(m.id.clone())),
+            )
+            .collect()
+    }
+
+    pub fn next_attention(&mut self, cx: &mut Context<Self>) {
+        let items = self.attention();
+        if !items.is_empty() {
+            let ix = items
+                .iter()
+                .position(|v| v == &self.view)
+                .map_or(0, |ix| (ix + 1) % items.len());
+            self.open(items[ix].clone(), cx);
+        }
+    }
+
     pub fn subject(&self, placement_id: &PlacementId) -> Option<Subject> {
         self.subjects.get(placement_id).cloned()
     }
@@ -401,6 +476,7 @@ impl FleetHost {
     /// Step out one level: run, machine, fleet. Then clear a preview. `false` when already out.
     pub fn step_back(&mut self, cx: &mut Context<Self>) -> bool {
         match &self.view {
+            View::Run(_) if self.in_history => self.open(View::Fleet, cx),
             View::Run(id) => {
                 let machine = self.fleet.run(id).map(|run| run.machine.clone());
                 self.open(machine.map_or(View::Fleet, View::Machine), cx);
@@ -464,6 +540,9 @@ impl FleetHost {
     }
 
     pub fn connections(&self) -> &[GraphConnection] {
+        if let Some(history) = self.history() {
+            return &history.canvas.connections;
+        }
         self.owner
             .canvas(&self.canvas_id)
             .map_or(&[], |canvas| &canvas.connections)
@@ -485,6 +564,17 @@ impl FleetHost {
                             Light::Idle
                         }
                     }
+                    _ if self.in_history => match &connection.from {
+                        ConnectionEndpoint::ActiveRunNode { run_id }
+                            if self
+                                .fleet
+                                .run(run_id)
+                                .is_some_and(|r| self.is_behind_strain(r)) =>
+                        {
+                            Light::Strained
+                        }
+                        _ => Light::Idle,
+                    },
                     _ => Light::Simulated,
                 };
                 (connection.connection_id.clone(), light)
@@ -511,6 +601,14 @@ impl GraphCanvasHost for FleetHost {
         Some(self.canvas_id.clone())
     }
 
+    fn display_canvas<'a>(&'a self, id: &CanvasId, _: &'a App) -> Option<&'a CanvasRecord> {
+        if let Some(history) = self.history().filter(|h| h.canvas.canvas_id == *id) {
+            Some(&history.canvas)
+        } else {
+            self.owner.canvas(id)
+        }
+    }
+
     fn selected_placement_id(&self, _: &App) -> Option<PlacementId> {
         self.selected.clone()
     }
@@ -530,7 +628,11 @@ impl GraphCanvasHost for FleetHost {
             Some(Subject::Machine(id)) => self.open(View::Machine(id), cx),
             Some(Subject::Run(id)) => self.open(View::Run(id), cx),
             Some(Subject::Queue) => self.toggle_preview(cx),
-            None => {}
+            None => {
+                if let Some(branch) = self.history().and_then(|h| h.groups.get(placement_id)) {
+                    self.open(View::Run(branch.checkouts[0].run.into()), cx);
+                }
+            }
         }
     }
 
@@ -587,6 +689,9 @@ impl GraphCanvasHost for FleetHost {
     }
 
     fn node_size_hint(&self, placement: &CanvasPlacement, _: &App) -> Option<MeasuredNodeSize> {
+        if self.in_history {
+            return Some(History::size(&placement.target));
+        }
         let (width, height) = match self.subject(&placement.placement_id)? {
             Subject::Queue => (QUEUE_WIDTH, QUEUE_HEIGHT),
             Subject::Machine(id) if self.fleet.machine(&id)?.is_online() => {
@@ -599,6 +704,9 @@ impl GraphCanvasHost for FleetHost {
     }
 
     fn captions(&self, _: &App) -> Vec<CanvasCaption> {
+        if self.in_history {
+            return History::captions();
+        }
         let machines_x = ORIGIN + QUEUE_WIDTH + QUEUE_GAP;
         [
             ("Machines", machines_x),
@@ -618,6 +726,19 @@ impl GraphCanvasHost for FleetHost {
         position: CanvasPoint,
         cx: &mut Context<Self>,
     ) {
+        if self.in_history {
+            if let Some(node) = self.history.as_mut().and_then(|history| {
+                history
+                    .canvas
+                    .placements
+                    .iter_mut()
+                    .find(|p| p.placement_id == *placement_id)
+            }) {
+                node.position = position;
+                cx.notify();
+            }
+            return;
+        }
         // Only the drawing moves. A rejected move leaves the card where it was.
         if self
             .owner

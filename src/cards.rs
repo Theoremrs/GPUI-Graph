@@ -1,6 +1,6 @@
 //! The three kinds of card in the fleet: the queue, a machine, and an agent's run.
 
-use gpui_graph::PortKey;
+use gpui_graph::{PortKey, SemanticDetailLevel};
 use gpui_graph_canvas::{
     CanvasPalette, HostNodeRenderArgs, NodeHandle, NodeSheet, NodeTone, SheetHeader, socket,
 };
@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, rems,
+    prelude::FluentBuilder as _, px, rems,
 };
 
 use crate::host::{FleetHost, Subject, View};
@@ -40,6 +40,9 @@ impl FleetHost {
         args: &HostNodeRenderArgs<'_>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.history().is_some() || args.detail_level == SemanticDetailLevel::CompactSummary {
+            return self.summary_card(args, cx);
+        }
         let subject = self.subject(&args.placement.placement_id)?;
         let card = match &subject {
             Subject::Queue => self.queue_card(args, cx),
@@ -63,11 +66,204 @@ impl FleetHost {
         )
     }
 
+    /// Keep the same footprint and measured sockets across semantic zoom.
+    /// Text grows relative to the drawing as secondary details drop away.
+    fn summary_card(
+        &self,
+        args: &HostNodeRenderArgs<'_>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let palette = CanvasPalette::of(cx);
+        let compact = args.detail_level == SemanticDetailLevel::CompactSummary;
+        let history = self.history();
+        let node = args.node;
+        let id = &args.placement.placement_id;
+        let (icon, color, title, detail, height, view, offline, alert) = match self.subject(id) {
+            Some(Subject::Machine(key)) => {
+                let m = self.fleet.machine(&key)?;
+                let count = self.fleet.runs_on(&key).count();
+                let health = m.health();
+                let status = if let Some(why) = m.absence() {
+                    why.replace("last seen ", "")
+                } else if history.is_none()
+                    && self.preview().is_none()
+                    && self
+                        .fleet
+                        .runs_on(&key)
+                        .any(|run| run.state == RunState::NeedsYou)
+                {
+                    format!("{count} runs · needs you")
+                } else if let Some(preview) = self.preview() {
+                    match telemetry::fit(m, &preview.job) {
+                        Fit::Fits { left, .. } => format!("Fits · {} GB left", gb(left)),
+                        Fit::No(why) | Fit::CannotTell(why) => why,
+                    }
+                } else if let Some(strain) = m.strain() {
+                    match strain {
+                        Strain::Memory => {
+                            format!("{} GB available", gb(m.memory.available?.settled()?))
+                        }
+                        Strain::Cpu => format!("{:.0}% CPU", m.cpu?.settled()?),
+                    }
+                } else if history.is_some() {
+                    health.label().into()
+                } else {
+                    format!(
+                        "{} · {count} {}",
+                        health.label(),
+                        if count == 1 { "run" } else { "runs" }
+                    )
+                };
+                let color = if health.is_strained() {
+                    strained(cx)
+                } else if m.is_online() {
+                    cx.theme().blue
+                } else {
+                    palette.ink_muted
+                };
+                (
+                    machine_icon(m.kind),
+                    color,
+                    m.name.clone(),
+                    status,
+                    if m.is_online() {
+                        MACHINE_HEIGHT
+                    } else {
+                        OFFLINE_HEIGHT
+                    },
+                    View::Machine(key),
+                    !m.is_online(),
+                    health.is_strained(),
+                )
+            }
+            Some(Subject::Run(key)) => {
+                let run = self.fleet.run(&key)?;
+                let strain = self.strain_from(run);
+                let (icon, tint) = run_glyph(run.state, strain, cx);
+                let detail = if history.is_some() && !compact {
+                    let (_, entry) = crate::history::checkout(&key)?;
+                    format!("{} · {}", run.thread.last()?.at, entry.summary)
+                } else {
+                    match strain {
+                        Some(Strain::Memory) => {
+                            format!("{} · memory", held(run.memory?.settled()?))
+                        }
+                        Some(Strain::Cpu) => format!("{:.0}% CPU", run.cpu?.settled()?),
+                        None => run.state.label().into(),
+                    }
+                };
+                (
+                    icon,
+                    tint,
+                    run.title.clone(),
+                    detail,
+                    RUN_HEIGHT,
+                    View::Run(key),
+                    run.state == RunState::NoWord,
+                    strain.is_some(),
+                )
+            }
+            None => {
+                let branch = history?.groups.get(id)?;
+                let first = &branch.checkouts[0];
+                let detail = match (first.commit, branch.checkouts.len()) {
+                    (Some(commit), 2) => format!("Build {commit} · rig unverified"),
+                    (Some(commit), _) => format!("Commit {commit}"),
+                    _ => "Commit unverified".into(),
+                };
+                (
+                    IconName::GitBranch,
+                    palette.ink_muted,
+                    branch.name.into(),
+                    detail,
+                    0.,
+                    View::Run(first.run.into()),
+                    false,
+                    false,
+                )
+            }
+            Some(Subject::Queue) => return Some(self.queue_card(args, cx)),
+        };
+        let height = if history.is_some() {
+            crate::history::History::size(&args.placement.target).height
+        } else {
+            height
+        };
+        let tone = if offline {
+            NodeTone::Unavailable
+        } else if alert {
+            NodeTone::Stale
+        } else {
+            NodeTone::Neutral
+        };
+        let mut sheet = NodeSheet::new(
+            SharedString::from(format!("summary-{}", id.as_str())),
+            format!("{title}, {detail}"),
+        )
+        .corner_radius(CARD_RADIUS)
+        .tone(tone)
+        .selected(args.is_selected)
+        .when(alert, |sheet| sheet.outline(color));
+        let inspect = format!("Inspect {title}");
+        let row = h_flex()
+            .w_full()
+            .h(rems(height / 16.))
+            .px_2()
+            .gap_2()
+            .child(plate(icon, color, if compact { 1.375 } else { 1.125 }))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(rems(if compact { 1.0 } else { 0.78 }))
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_color(if alert {
+                                palette.ink.blend(color.opacity(0.55))
+                            } else {
+                                palette.ink_muted
+                            })
+                            .text_size(rems(if compact { 0.87 } else { 0.71 }))
+                            .truncate()
+                            .child(detail),
+                    ),
+            );
+        sheet = sheet.child(
+            h_flex()
+                .w_full()
+                .child(div().flex_1().min_w_0().child(node.drag_area(row)))
+                .child(
+                    Button::new(SharedString::from(format!("inspect-{}", id.as_str())))
+                        .ghost()
+                        .xsmall()
+                        .min_w(px(24.))
+                        .min_h(px(24.))
+                        .icon(IconName::ChevronRight)
+                        .accessibility_label(inspect)
+                        .tooltip("Inspect (Return)")
+                        .on_click(cx.listener(move |host, _, _, cx| host.open(view.clone(), cx))),
+                ),
+        );
+        for key in [PortKey::Assignment, PortKey::Contents, PortKey::Provider] {
+            if node.is_connected(&key) {
+                sheet = sheet.child(socket(node, key, tone, &palette));
+            }
+        }
+        Some(sheet.into_any_element())
+    }
+
     fn queue_card(&self, args: &HostNodeRenderArgs<'_>, cx: &mut Context<Self>) -> AnyElement {
         let palette = CanvasPalette::of(cx);
         let node = args.node;
         let previewing = self.preview().is_some();
         let jobs = &self.fleet.queue;
+        let compact = args.detail_level == SemanticDetailLevel::CompactSummary;
         let (title, trailing) = match self.fleet.origin {
             Origin::Synthetic => ("Queue", format!("{} waiting", jobs.len())),
             // No live source reports a queue, so never let this one look like a real job.
@@ -111,9 +307,10 @@ impl FleetHost {
                                 div()
                                     .flex_1()
                                     .font_weight(FontWeight::MEDIUM)
+                                    .when(compact, |title| title.text_size(rems(1.0)))
                                     .child(job.title.clone()),
                             )
-                            .when(selected && jobs.len() > 1, |line| {
+                            .when(selected && jobs.len() > 1 && !compact, |line| {
                                 line.child(small(
                                     if previewing {
                                         "Preview"
@@ -126,15 +323,23 @@ impl FleetHost {
                                 ))
                             }),
                     )
-                    .child(small(
-                        format!(
-                            "{} GB memory, {} cores, {} GB disk",
-                            gb(job.memory),
-                            job.cores,
-                            gb(job.disk)
-                        ),
-                        &palette,
-                    ))
+                    .child(if compact {
+                        small(
+                            format!("{} GB · {} cores", gb(job.memory), job.cores),
+                            &palette,
+                        )
+                        .text_size(rems(0.875))
+                    } else {
+                        small(
+                            format!(
+                                "{} GB memory, {} cores, {} GB disk",
+                                gb(job.memory),
+                                job.cores,
+                                gb(job.disk)
+                            ),
+                            &palette,
+                        )
+                    })
                     .when(selected, |row| {
                         row.child(socket(node, PortKey::Provider, NodeTone::Active, &palette))
                     }),
@@ -151,6 +356,7 @@ impl FleetHost {
                     .child(
                         Button::new("fleet-preview")
                             .xsmall()
+                            .min_h(px(24.))
                             .outline()
                             .w_full()
                             .label(if previewing {
@@ -197,6 +403,8 @@ impl FleetHost {
                     .child(
                         Button::new(SharedString::from(format!("fleet-open-{id}")))
                             .xsmall()
+                            .min_w(px(24.))
+                            .min_h(px(24.))
                             .ghost()
                             .icon(IconName::ChevronRight)
                             .accessibility_label(format!("Open {}", machine.name))

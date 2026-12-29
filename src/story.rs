@@ -165,11 +165,11 @@ pub fn script() -> Vec<Beat> {
     vec![
         Beat {
             name: "fleet",
-            line: "Where should the next job run?",
-            detail: "The integration tests need 8 GB of memory.",
+            line: "What needs attention?",
+            detail: "A strained server, a waiting conversation and an offline rig.",
             acts: &[],
             still: Some("01-fleet.png"),
-            hold: 3.2,
+            hold: 2.6,
             check: |journey, window, cx| {
                 journey.home = journey.transform(cx);
                 let app = journey.app.read(cx);
@@ -179,6 +179,7 @@ pub fn script() -> Vec<Beat> {
                 let job = host.fleet.queue.first().expect("a job is waiting");
                 assert_eq!(job.title, "Integration tests");
                 assert_eq!(job.memory, 8.0);
+                assert_eq!(host.attention().len(), 3);
                 let build = host.fleet.machine(BUILD).expect("build server");
                 let available = build
                     .memory
@@ -237,10 +238,10 @@ pub fn script() -> Vec<Beat> {
         Beat {
             name: "machine",
             line: "The build server is 2.1 GB short.",
-            detail: "Only 5.9 GB available. What’s using the rest?",
-            acts: &[Act::PointAt("fleet-open-build-server"), Act::Click],
+            detail: "The tests need 8 GB. Only 5.9 GB is available.",
+            acts: &[Act::PointAt("fleet-open-strained"), Act::Click],
             still: Some("02-strained-machine.png"),
-            hold: 3.4,
+            hold: 3.0,
             check: |journey, window, cx| {
                 assert_eq!(journey.view(cx), View::Machine(BUILD.into()));
                 let machine = journey.placement(Subject::Machine(BUILD.into()), cx);
@@ -278,11 +279,50 @@ pub fn script() -> Vec<Beat> {
             },
         },
         Beat {
+            name: "history",
+            line: "Two checkouts of search/index-v2.",
+            detail: "The rig went offline. Its commit and second pass are unverified.",
+            acts: &[Act::PointAt("fleet-history"), Act::Click],
+            still: Some("04-history.png"),
+            hold: 4.0,
+            check: |journey, window, cx| {
+                use crate::history::{BENCHMARKS, checkout};
+                let app = journey.app.read(cx);
+                let host = app.host().read(cx);
+                let history = host.history().expect("History selected");
+                let index = journey.placement(Subject::Run(INDEX_RUN.into()), cx);
+                assert_eq!(host.selected_placement_id(cx), Some(index.clone()));
+                assert_eq!(app.canvas().read(cx).focused_placement(window), Some(index));
+                let (group, entry) = checkout(INDEX_RUN).unwrap();
+                assert_eq!(group.name, "search/index-v2");
+                assert!(entry.commit.is_some());
+                assert!(checkout(BENCHMARKS).unwrap().1.commit.is_none());
+                let target = history
+                    .groups
+                    .iter()
+                    .find(|(_, b)| b.name == group.name)
+                    .unwrap()
+                    .0;
+                let wires = app.canvas().read(cx).resolved_wires();
+                for id in [INDEX_RUN, BENCHMARKS] {
+                    let run = journey.placement(Subject::Run(id.into()), cx);
+                    assert!(
+                        wires
+                            .iter()
+                            .any(|w| w.from.placement_id == run && &w.to.placement_id == target)
+                    );
+                }
+                let rig = host.fleet.machine(crate::fixture::RIG).unwrap();
+                assert!(!rig.is_online());
+                assert_eq!(host.fleet.run(BENCHMARKS).unwrap().machine, rig.id);
+            },
+        },
+        Beat {
             name: "back to fleet",
             line: "Which machine has room?",
             detail: "Compare the same job across the fleet.",
-            acts: &[Act::Press("escape"), Act::Press("escape")],
-            still: Some("04-back-in-place.png"),
+            acts: &[Act::Press("escape")],
+            still: Some("05-back-in-place.png"),
             hold: 1.4,
             check: |journey, window, cx| {
                 assert_eq!(journey.view(cx), View::Fleet);
@@ -291,7 +331,7 @@ pub fn script() -> Vec<Beat> {
                     now == home,
                     "the camera is back where it was: {home:?}, now {now:?}"
                 );
-                let run = journey.placement(Subject::Machine(BUILD.into()), cx);
+                let run = journey.placement(Subject::Run(INDEX_RUN.into()), cx);
                 let app = journey.app.read(cx);
                 assert_eq!(
                     app.host().read(cx).selected_placement_id(cx),
@@ -309,8 +349,8 @@ pub fn script() -> Vec<Beat> {
             line: "The tests fit on the Mac mini.",
             detail: "After placement, 15.8 GB would remain available.",
             acts: &[Act::PointAt("fleet-preview"), Act::Click],
-            still: Some("05-placement-preview.png"),
-            hold: 4.6,
+            still: Some("06-placement-preview.png"),
+            hold: 3.6,
             check: |journey, window, cx| {
                 let host = journey.app.read(cx).host().read(cx);
                 assert_eq!(
@@ -345,6 +385,26 @@ pub fn script() -> Vec<Beat> {
                 let host = journey.app.read(cx).host().read(cx);
                 assert!(host.preview().is_none());
                 assert_eq!(host.connections().len(), journey.wires_at_rest);
+            },
+        },
+        Beat {
+            name: "overview",
+            line: "",
+            detail: "",
+            acts: &[
+                Act::Press("cmd--"),
+                Act::Press("cmd--"),
+                Act::Press("cmd--"),
+            ],
+            still: Some("07-overview.png"),
+            hold: 0.0,
+            check: |journey, _, cx| {
+                let app = journey.app.read(cx);
+                let layout = app.canvas().read(cx).last_resolved_layout().unwrap();
+                assert_eq!(
+                    layout.detail_level,
+                    gpui_graph::SemanticDetailLevel::CompactSummary
+                );
             },
         },
     ]
