@@ -648,6 +648,7 @@ fn machine_lists_and_answers_that_cannot_be_trusted_are_refused() {
 
 /// Runs the probe on the computer running the tests.
 #[test]
+#[ignore = "opt in to reading local machine and process information"]
 fn the_probe_reads_this_computer() {
     let report = collect::ask(&hosts()[1]).expect("this computer answers");
     assert!(report.cores > 0 && report.total > 0.5);
