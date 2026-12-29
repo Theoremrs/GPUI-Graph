@@ -34,7 +34,7 @@ The five machines and conversation in the walkthrough are [sample data](src/fixt
 | [Telemetry](src/telemetry.rs) | Tracks the age and origin of each reading. A measured shortage can rule out a machine. Stale, missing or estimated readings cannot establish a fit. |
 | [Fleet view](src/host.rs) | Lays out the queue, machines and runs. Previewing a job adds a temporary connection without changing assignments. |
 | [Graph canvas](crates/gpui-graph-canvas) | Measures sockets on the rendered cards, routes wires around obstacles and restores the camera and keyboard focus after inspection. |
-| [Graph workbench](crates/gpui-graph-workbench) | Stores typed graph objects and relationships independently of the UI. [A second host](crates/gpui-graph-canvas/tests/second_host_app.rs) exercises the canvas outside Fleet. |
+| [Graph](crates/gpui-graph) | Stores typed graph objects and relationships independently of the UI. [A second host](crates/gpui-graph-canvas/tests/second_host_app.rs) exercises the canvas outside Fleet. |
 
 ## Verify the walkthrough
 
