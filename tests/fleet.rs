@@ -966,3 +966,76 @@ fn saved_delta_link_disappears_on_refresh_without_status(cx: &mut TestAppContext
         });
     }
 }
+
+#[gpui_kit::test]
+fn the_cpu_holder_gets_the_cpu_icon_and_inspector(cx: &mut TestAppContext) {
+    let bench = Bench::open(COMPACT, cx);
+    let hosts = hosts();
+    let mut snapshot = live::Snapshot::of(&hosts);
+    snapshot.record(&hosts[0], collect::parse_report(PROBED), 1020);
+    let fleet = snapshot.fleet(1025);
+    let run = fleet
+        .run_behind_strain(fleet.machine("Build").unwrap())
+        .unwrap()
+        .0
+        .clone();
+    refresh_bench(&bench, fleet, cx);
+    bench.press("cmd-j", cx);
+    assert_eq!(bench.view(cx), View::Machine("Build".into()));
+    bench.with(cx, |app, window, cx| {
+        let host = app.read(cx).host().clone();
+        let strain = host.read(cx).strain_from(&run);
+        assert!(matches!(
+            cards::run_glyph(run.state, strain, cx).0,
+            gpui_kit::assets::IconName::Cpu
+        ));
+        window.click(
+            gpui_kit::SharedString::from(format!("fleet-holder-{}", run.id)),
+            cx,
+        );
+    });
+    bench.rest(cx);
+    assert_eq!(bench.view(cx), View::Run(run.id));
+    bench.with(cx, |_, window, _| {
+        assert!(window.find("fleet-blame").visible())
+    });
+}
+
+#[gpui_kit::test]
+fn the_queue_is_focusable_only_in_machines(cx: &mut TestAppContext) {
+    let bench = Bench::open(COMPACT, cx);
+    let queue = bench.with(cx, |app, window, cx| {
+        let app = app.read(cx);
+        let queue = app
+            .host()
+            .read(cx)
+            .placement_of(Subject::Queue)
+            .unwrap()
+            .clone();
+        let view = app.canvas().clone();
+        let host = app.host().clone();
+        host.update(cx, |host, cx| {
+            host.select_placement(Some(queue.clone()), cx)
+        });
+        view.update(cx, |view, cx| view.focus_placement(&queue, window, cx));
+        queue
+    });
+    bench.rest(cx);
+    bench.press("cmd-2", cx);
+    bench.with(cx, |app, window, cx| {
+        let app = app.read(cx);
+        assert!(app.host().read(cx).selected_placement_id(cx).is_none());
+        assert!(app.canvas().read(cx).focused_placement(window).is_none());
+    });
+    bench.press("enter", cx);
+    bench.press("cmd-1", cx);
+    bench.with(cx, |app, window, cx| {
+        let app = app.read(cx);
+        assert_eq!(
+            app.host().read(cx).selected_placement_id(cx).as_ref(),
+            Some(&queue)
+        );
+        assert_eq!(app.canvas().read(cx).focused_placement(window), Some(queue));
+        assert!(app.host().read(cx).preview().is_none());
+    });
+}

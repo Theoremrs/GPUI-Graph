@@ -610,7 +610,12 @@ impl GraphCanvasHost for FleetHost {
     }
 
     fn selected_placement_id(&self, _: &App) -> Option<PlacementId> {
-        self.selected.clone()
+        // History has no queue. Remember its selection for Machines without
+        // giving an invisible card keyboard focus or activation in History.
+        self.selected
+            .as_ref()
+            .filter(|id| !self.in_history || self.subjects.get(*id) != Some(&Subject::Queue))
+            .cloned()
     }
 
     fn select_placement(&mut self, placement_id: Option<PlacementId>, cx: &mut Context<Self>) {

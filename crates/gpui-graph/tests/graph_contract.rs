@@ -581,3 +581,49 @@ fn layout_move_preserves_revisions_and_storage_failure_leaves_no_orphan_canvas()
         .position;
     assert_eq!(moved, CanvasPoint::new(420.0, 180.0));
 }
+
+#[test]
+fn refreshing_an_external_card_cannot_substitute_a_different_identity() {
+    let tmp = tempdir().unwrap();
+    let mut owner = make_owner(tmp.path());
+    let canvas = owner.create_canvas("Machines", None).unwrap().canvas_id;
+    let machine = |resource_id: &str, label: &str| PlacementTarget::Machine {
+        resource_id: resource_id.into(),
+        label: label.into(),
+    };
+    let id = owner
+        .place_external_reference(
+            &canvas,
+            machine("worker", "Old name"),
+            CanvasPoint::new(1., 2.),
+        )
+        .unwrap();
+    let at = CanvasPoint::new(200., 300.);
+    let renamed = machine("worker", "New name");
+    assert!(
+        owner
+            .update_external_reference(&canvas, &id, renamed.clone(), at)
+            .unwrap()
+    );
+    let revision = owner.canvas(&canvas).unwrap().revision;
+    for other in [
+        machine("other", "New name"),
+        PlacementTarget::ActiveRun {
+            run_id: "worker".into(),
+            thread_title: "New name".into(),
+        },
+    ] {
+        assert!(
+            !owner
+                .update_external_reference(&canvas, &id, other, CanvasPoint::new(0., 0.))
+                .unwrap()
+        );
+    }
+    drop(owner);
+    let reopened = make_owner(tmp.path());
+    let saved = reopened.canvas(&canvas).unwrap();
+    assert_eq!(saved.revision, revision);
+    assert_eq!(saved.placements[0].placement_id, id);
+    assert_eq!(saved.placements[0].target, renamed);
+    assert_eq!(saved.placements[0].position, at);
+}

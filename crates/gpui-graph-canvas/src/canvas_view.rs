@@ -247,11 +247,16 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         self.camera_moved_by_hand(cx);
     }
 
-    /// Discard only sizing information when the host changes a card's
-    /// representation. Its focus handle and the camera stay intact.
-    pub fn invalidate_node_sizes(&mut self, cx: &mut Context<Self>) {
+    /// Call after switching the host's display canvas. Re-measure its cards and
+    /// prepare focus before the first frame, even for a previously hidden card.
+    pub fn projection_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.measured_nodes.clear();
         self.fitted_viewport = None;
+        if self.chrome.focusable_nodes
+            && let Some(selected) = self.host.read(cx).selected_placement_id(cx)
+        {
+            self.node_focus_handle(&selected, window, cx);
+        }
         cx.notify();
     }
 

@@ -243,7 +243,7 @@ impl FleetApp {
         self.host
             .update(cx, |host, cx| host.show_history(history, cx));
         self.canvas.update(cx, |canvas, cx| {
-            canvas.invalidate_node_sizes(cx);
+            canvas.projection_changed(window, cx);
             canvas.set_show_corner_minimap(true, cx);
             match other {
                 Some(home) => match home.framed_in {
