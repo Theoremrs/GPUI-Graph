@@ -1,23 +1,23 @@
 # GPUI Graph
 
-Build a native graph in Rust with [gpui-graph](crates/gpui-graph) and [gpui-graph-canvas](crates/gpui-graph-canvas). The model handles typed relationships and persistence. The canvas handles camera movement, selection, measured ports and wire routing. Your app supplies the cards and decides what a connection means.
+Build native graphs in Rust. [gpui-graph](crates/gpui-graph) stores typed objects, relationships and placements. [gpui-graph-canvas](crates/gpui-graph-canvas) measures ports, routes wires and handles selection, dragging, zoom and keyboard focus. Start with [two nodes and a wire](crates/gpui-graph-canvas/examples/two_nodes.rs) or see how Fleet supplies its own cards and behavior.
 
 ## Fleet, the sample app
 
-**Which run is using the build server’s memory, and where could the next job fit?**
+**The build server is nearly out of memory. Did the index rebuild finish, and can the tests run somewhere else?**
 
-Fleet runs on macOS with GPUI Fast. Follow a connection from a machine to an agent run, inspect what it’s doing, then compare available memory, disk space and idle cores across machines. The [recorder](src/film.rs) and [regression tests](tests/fleet.rs) drive the same [pointer and keyboard journey](src/story.rs) through the app.
+Follow a run from its machine to its conversation. Switch to History to see where two checkouts meet, which revision was reported and where the evidence stops. Preview the next job against every machine. The [recorder](src/film.rs), [regression tests](tests/fleet.rs) and window verifier replay the same [pointer and keyboard journey](src/story.rs).
 
-[Download the 21-second walkthrough](https://raw.githubusercontent.com/Theoremrs/GPUI-Graph/main/docs/Fleet-Walkthrough.mp4) · [View the still](docs/placement.png) · [Connect your machines](docs/live-data.md)
+[Watch the 23-second walkthrough](docs/Fleet-Walkthrough.mp4) · [View the placement still](docs/placement.png) · [Connect your machines](docs/live-data.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/placement.png">
-  <img src="docs/Fleet.webp" alt="Fleet traces the build server’s memory use to an index rebuild and previews the integration tests on a Mac mini.">
+  <img src="docs/Fleet.webp" alt="Fleet traces the build server’s memory use to an index rebuild, checks related work on an offline rig and previews integration tests on a Mac mini.">
 </picture>
 
-## Try the sample
+## Try it on macOS
 
-On macOS with Xcode Command Line Tools and rustup installed, run the following commands. The repository pins Rust 1.100.0. The sample runs offline after the first build.
+Install Xcode Command Line Tools and rustup. This checkout pins Rust 1.100.0. After the first build, the sample works offline without a Delta installation, an account or access to other machines.
 
 ```sh
 git clone https://github.com/Theoremrs/GPUI-Graph.git
@@ -25,42 +25,56 @@ cd GPUI-Graph
 cargo run --locked
 ```
 
-1. Press **⌘J** to open the strained build server. The integration tests need 8 GB, and the server has 5.9 GB available.
-2. Click **Rebuild search index** under **Memory by run**. The agent is holding two versions of the index for comparison, using 38.4 GB.
-3. Press **Esc** twice to return to the same spot on the canvas. Press **⌘P** to preview the tests on the Mac mini. It would have 15.8 GB left.
+1. Press **⌘J** for **Needs attention**. The build server has 5.9 GB available. The tests need 8 GB. Repeated presses cycle through a waiting conversation and an offline machine.
+2. On the server, open **Rebuild search index** under **Memory by run**. The agent is keeping both indexes in memory for comparison and holds 38.4 GB.
+3. Press **⌘2** for **History**. Follow the highlighted run to `search/index-v2`. **Compare index speed** on the offline rig also reaches that branch. Only the build server reported commit `3f82b7a`. Press **Enter** to inspect the selected conversation and **Esc** to close it.
+4. From the History canvas, press **Esc** or **⌘1** for **Machines**. Your selection and camera return. Press **⌘P** to preview the tests. The Mac mini would have 15.8 GB left. Click **Build the docs** to compare a smaller job.
 
-The five machines and conversation in the walkthrough are [sample data](src/fixture.rs). Live mode is opt-in. It reads a JSON snapshot or probes the machines you specify. It never reads conversation transcripts. The live queue is an example. A preview checks capacity only, prefers the largest remaining fraction of memory and never dispatches a job.
+Zoom out with **⌘−** to see exceptions and summaries in place of charts. Use **⌘=** to zoom in, **⌘0** to fit, **Tab** and **Enter** to inspect a card, and **Esc** to step back. For a smaller light window run `cargo run --locked -- --compact --theme light`.
 
-## How it works
+![Compact History view. Two search runs on different machines converge on the same sample branch. The offline rig’s revision is unverified.](docs/history.png)
 
-| Component | What it does |
-| --- | --- |
-| [Telemetry](src/telemetry.rs) | Tracks the age and origin of each reading. A measured shortage can rule out a machine. Stale, missing or estimated readings cannot establish a fit. |
-| [Fleet view](src/host.rs) | Lays out the queue, machines and runs. Previewing a job adds a temporary connection without changing assignments. |
-| [Graph canvas](crates/gpui-graph-canvas) | Measures sockets on the rendered cards, routes wires around obstacles and restores the camera and keyboard focus after inspection. |
-| [Graph](crates/gpui-graph) | Stores typed graph objects and relationships independently of the UI. [A second host](crates/gpui-graph-canvas/tests/second_host_app.rs) exercises the canvas outside Fleet. |
+### What the connections mean
 
-## Verify the walkthrough
+- **Sample.** The five machines, runs and conversations are [invented](src/fixture.rs). History uses [explicit checkout records](src/history.rs) for the same run IDs. A shared branch proves neither a shared commit nor a dependency. The dashed path marks missing contact with the bench rig.
+- **Live.** [Opt in](docs/live-data.md) to a JSON file or specified machine probes. Fleet keeps the positions of surviving cards and updates assignments by ID. The queue is an example. History is available only in the sample. A [saved Delta status](docs/live-data.md#optional-delta-conversation-links) can link a run to its source conversation without copying messages.
+- **Preview.** The temporary wire compares memory, idle cores and disk. A measured shortage rules out a machine. Stale, missing or estimated readings cannot establish a fit. The [ranking](src/telemetry.rs) favors the largest remaining fraction of memory. Fleet never dispatches jobs.
+
+## Use the canvas outside Fleet
+
+The [two-node host](crates/gpui-graph-canvas/examples/two_nodes.rs) uses the public graph and canvas APIs, built-in cards and an in-memory graph. Drag a card to see its wire follow. Add `-- --verify` to render, check both cards and their connection, and exit.
+
+```sh
+cargo run --locked -p gpui-graph-canvas --example two_nodes
+cargo run --locked -p gpui-graph-canvas --no-default-features --features upstream --example two_nodes -- --verify
+```
+
+GPUI Kit 1.1.0 selects GPUI Fast 0.1.24 by default here. To exercise [upstream GPUI](https://zed.dev/blog/gpui-own-repository) 0.3.0 instead, disable the default features and select `upstream`. Keep the same backend for the host and canvas. The model crate has no GPUI dependency.
+
+## Verify and record
 
 ```sh
 cargo test --workspace --locked
 cargo run --locked -- --verify
 cargo run --locked -- --verify --compact
+cargo test --workspace --locked --no-default-features --features upstream
+cargo run --locked --no-default-features --features upstream -- --verify
+cargo run --locked --no-default-features --features upstream -- --verify --compact
 ```
 
-These checks exercise the real controls at two window sizes and verify the evidence behind the captions, the placement decision and whether each connection meets its card.
+The checks cover the decisions behind the captions, camera return, keyboard focus and measured wire geometry. The local process probe test is skipped by default. For routing costs and limits, see [measurements and methodology](docs/performance.md).
 
-For a smaller window, use `cargo run --locked -- --compact`. For a light appearance, add `--theme light` after the argument separator. The local machine probe test is opt-in and skipped by default. The app uses IBM Plex Sans when available. Capturing stills requires that font, and video recording also requires FFmpeg.
+The app uses IBM Plex Sans when available. Install that font for captures and FFmpeg for video. These commands use only the built-in sample.
 
 ```sh
 cargo run --locked -- --stills captures
 cargo run --locked -- --record captures/fleet.mp4
 ```
 
-If a build launcher selects an older compiler, run `rustup which rustc` inside this checkout and pass the pinned tools explicitly.
+If a build launcher selects an older compiler, run the pinned tools directly from the checkout.
 
 ```sh
-RUSTC="$(rustup which rustc)" RUSTDOC="$(rustup which rustdoc)" cargo run --locked
+PATH="$(dirname "$(rustup which rustc)"):$PATH" cargo run --locked
 ```
 
-Built with GPUI Kit 1.1.0 and GPUI Fast 0.1.24. The treatment of estimated CPU and available memory follows [orca-fleet-monitor](https://github.com/mswdev/orca-fleet-monitor). [MIT license](LICENSE).
+The treatment of estimated CPU and available memory follows [orca-fleet-monitor](https://github.com/mswdev/orca-fleet-monitor). [MIT license](LICENSE).
