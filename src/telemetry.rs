@@ -443,6 +443,7 @@ pub struct Run {
     /// Seconds since it last did anything, where that is reported.
     pub active_s: Option<u32>,
     pub thread: Vec<Turn>,
+    pub delta: Option<crate::delta::Thread>,
 }
 
 impl Run {

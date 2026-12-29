@@ -55,14 +55,40 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn parse(text: &str) -> Result<Self, String> {
+        Self::read(text, &[])
+    }
+
+    pub fn with_status(text: &str, saved: &str) -> Result<Self, String> {
+        let records = match serde_json::from_str(saved) {
+            Ok(Value::Array(records)) => records,
+            Ok(record @ Value::Object(_)) => vec![record],
+            _ => Vec::new(),
+        };
+        Self::read(text, &records)
+    }
+
+    pub fn clear_links(&mut self) {
+        for live in &mut self.runs {
+            live.run.delta = None;
+        }
+    }
+
+    fn read(text: &str, records: &[Value]) -> Result<Self, String> {
         let root: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
         let machines = list(&root, "machines")?
             .iter()
             .map(parse_machine)
             .collect::<Result<Vec<_>, _>>()?;
-        let runs = list(&root, "runs")?
+        let rows = list(&root, "runs")?;
+        let runs = rows
             .iter()
-            .map(parse_run)
+            .map(|row| {
+                let mut live = parse_run(row)?;
+                if !records.is_empty() {
+                    live.run.delta = crate::delta::matched_thread(&row["delta"], rows, records);
+                }
+                Ok::<_, String>(live)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut ids = BTreeSet::new();
         if machines
@@ -298,6 +324,7 @@ fn run_of(agent: &Agent, machine: &str, at: u64) -> LiveRun {
             doing: agent.doing.clone().unwrap_or_default(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: Vec::new(),
         },
     }
@@ -375,11 +402,12 @@ fn parse_run(value: &Value) -> Result<LiveRun, String> {
                 Some("running") => RunState::Running,
                 _ => RunState::NoWord,
             },
-            started: started.map_or_else(|| "an unknown time".into(), seconds_of_day),
+            started: started.map(seconds_of_day).unwrap_or_default(),
             memory: None,
             doing: String::new(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: Vec::new(),
         },
     })

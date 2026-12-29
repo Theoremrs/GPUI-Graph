@@ -5,6 +5,7 @@
 mod app;
 mod cards;
 mod collect;
+mod delta;
 mod film;
 mod fixture;
 mod history;
@@ -40,6 +41,7 @@ Usage: fleet [options]
   --connect <machines.json> read these machines over SSH, with nothing installed on them
   --discover               print a machines file for this Tailscale network, then exit
   --live <file.json>       show real readings from a file and follow it as it changes
+  --delta-status <file>    match saved Delta thread status metadata with --live runs
   --verify                 play and check the walkthrough in a real window, then exit
   --stills <dir>           write window-only stills at both sizes, light and dark; with
                            --live or --connect, three stills of the fleet as it is now
@@ -50,6 +52,7 @@ struct Options {
     compact: bool,
     theme: Option<ThemeMode>,
     live: Option<PathBuf>,
+    delta_status: Option<PathBuf>,
     connect: Option<PathBuf>,
     discover: bool,
     verify: bool,
@@ -71,6 +74,7 @@ fn parse_options() -> Result<Options, String> {
                     other => return Err(format!("unknown theme `{other}`")),
                 });
             }
+            "--delta-status" => options.delta_status = Some(value()?.into()),
             "--live" => options.live = Some(value()?.into()),
             "--connect" => options.connect = Some(value()?.into()),
             "--discover" => options.discover = true,
@@ -85,6 +89,9 @@ fn parse_options() -> Result<Options, String> {
         }
     }
     let real = usize::from(options.live.is_some()) + usize::from(options.connect.is_some());
+    if options.delta_status.is_some() && (options.live.is_none() || options.discover) {
+        return Err("--delta-status requires --live".into());
+    }
     if real > 1 {
         return Err("choose either --live or --connect".into());
     }
@@ -112,7 +119,10 @@ fn main() {
         .as_deref()
         .map(|path| collect::read_hosts(path).unwrap_or_else(|error| cannot_use(path, &error)));
     let live = match (&options.live, &hosts) {
-        (Some(path), _) => Some(read_live(path).unwrap_or_else(|error| cannot_use(path, &error))),
+        (Some(path), _) => Some(
+            read_live(path, options.delta_status.as_deref())
+                .unwrap_or_else(|error| cannot_use(path, &error)),
+        ),
         (_, Some(hosts)) if options.stills.is_some() => Some(ask_all(hosts)),
         (_, Some(hosts)) => Some(Snapshot::of(hosts)),
         _ => None,
@@ -209,22 +219,39 @@ fn watch(hosts: Vec<Host>, snapshot: Snapshot, app: &Entity<FleetApp>, cx: &mut 
     .detach();
 }
 
-fn read_live(path: &Path) -> Result<Snapshot, String> {
+fn read_live(path: &Path, status: Option<&Path>) -> Result<Snapshot, String> {
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    Snapshot::parse(&text)
+    match status {
+        None => Snapshot::parse(&text),
+        Some(file) => {
+            let saved = std::fs::read_to_string(file).unwrap_or_default();
+            Snapshot::with_status(&text, &saved)
+        }
+    }
 }
 
 /// Read the file again every few seconds. While it cannot be read, the last good readings stay and
 /// keep getting older, so the window never shows them as current.
-fn follow(path: PathBuf, mut last: Snapshot, app: &Entity<FleetApp>, cx: &mut App) {
+fn follow(
+    path: PathBuf,
+    status: Option<PathBuf>,
+    mut last: Snapshot,
+    app: &Entity<FleetApp>,
+    cx: &mut App,
+) {
     let host = app.read(cx).host().downgrade();
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(3)).await;
             let source = path.clone();
-            let read = cx.background_spawn(async move { read_live(&source) }).await;
+            let status = status.clone();
+            let read = cx
+                .background_spawn(async move { read_live(&source, status.as_deref()) })
+                .await;
             if let Ok(snapshot) = read {
                 last = snapshot;
+            } else {
+                last.clear_links();
             }
             let fleet = last.fleet(now());
             if host.update(cx, |host, cx| host.refresh(fleet, cx)).is_err() {
@@ -277,7 +304,9 @@ fn open_window(options: Options, live: Option<Snapshot>, hosts: Option<Vec<Host>
                 cx.update(move |cx| {
                     cx.activate(true);
                     match (options.live, hosts, live) {
-                        (Some(path), _, Some(snapshot)) => follow(path, snapshot, &app, cx),
+                        (Some(path), _, Some(snapshot)) => {
+                            follow(path, options.delta_status, snapshot, &app, cx)
+                        }
                         (_, Some(hosts), Some(snapshot)) => watch(hosts, snapshot, &app, cx),
                         _ => {}
                     }

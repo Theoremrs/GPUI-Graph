@@ -156,6 +156,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -182,6 +183,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -204,6 +206,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -230,6 +233,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(Person, "14:12", "Turn on strict types and fix what breaks."),
                 turn(Agent, "14:29", "41 of 58 errors fixed. Checking the rest."),
@@ -248,6 +252,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -280,6 +285,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -306,6 +312,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -328,6 +335,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(Person, "14:25", "Find dead links in the handbook."),
                 turn(Agent, "14:31", "Six dead links so far."),
@@ -346,6 +354,7 @@ fn runs() -> Vec<Run> {
             doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,

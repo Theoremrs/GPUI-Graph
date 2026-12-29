@@ -70,3 +70,27 @@ cargo run --locked -- --live local/readings.json
 ```
 
 Give machines and runs stable, nonempty IDs, unique within each group. The run ID `queue` is reserved. Omit missing measurements. Readings older than 60 seconds no longer support a placement recommendation. After ten minutes of silence Fleet treats a machine as offline. The [reader](../src/live.rs) and [decision rules](../src/telemetry.rs) describe the full behavior.
+
+## Optional Delta conversation links
+
+This is a read-only import for the JSON path. Fleet reads a second local file containing the relevant fields of saved `delta --json thread status` results. Fleet never runs the CLI, signs in, reads messages, joins a thread or posts. Only an explicit click on **Open conversation in Delta** hands a local thread link to macOS.
+
+Try the [invented run](../tests/fixtures/readings.json) and [matching status](../tests/fixtures/delta-status.json) without a CLI or an account.
+
+```sh
+cargo run --locked -- --live tests/fixtures/readings.json --delta-status tests/fixtures/delta-status.json
+```
+
+Open **Build the docs**. The inspector shows a saved match. The example ID is fictional, so there is no actual conversation to open. Omit `--delta-status` to see the same graph without a link. No measurements were provided, so the machine cannot pass a capacity check.
+
+For an existing integration, include a `delta` object on each explicitly bound run with its `source`, `external_id` and expected `thread_id`. The source and session ID must be unique together. Preserve these values from the original registration. Never derive them from a title, folder, branch or share URL.
+
+The [plugin guide](https://delta.dev/docs/cli/build-a-plugin) describes contract 8 and the status request for an already registered session.
+
+```sh
+delta --json thread status "$THREAD_ID" --source "$SOURCE" --external-id "$SESSION_ID"
+```
+
+The adapter accepts one status object or a JSON array. Retain only `operation`, `thread_id`, `producer.source`, `producer.external_id` and `access.state` from successful results, as in the fixture. Keep this file under the ignored `local/` directory. See the [reference status parser](https://github.com/zed-industries/delta-claude/blob/9ac24a11a82651559cf7c6bc30ccb024aadc96ea/hooks/cli/thread-commands.ts).
+
+[Matching](../src/delta.rs) requires exactly one run and one status for the producer, the same thread ID and recorded access of `granted`. A saved match does not guarantee current access. Fleet ignores supplied URLs and builds a [local Delta thread link](https://delta.dev/docs/cli/get-started) only for a single safe ID. Missing, ambiguous, malformed or mismatched evidence leaves the run unlinked. Both files are rechecked every three seconds.

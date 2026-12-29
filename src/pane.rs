@@ -430,13 +430,25 @@ impl FleetHost {
                     .id("fleet-thread")
                     .gap(rems(0.625))
                     .child(section(
-                        if run.thread.is_empty() {
-                            "The conversation stays on the machine"
+                        if run.delta.is_some() {
+                            "Session matched in saved Delta status"
+                        } else if run.thread.is_empty() {
+                            "No conversation linked"
                         } else {
                             "Conversation"
                         },
                         &palette,
                     ))
+                    .when_some(run.delta.as_ref(), |part, thread| {
+                        let url = thread.url();
+                        part.child(
+                            Button::new("fleet-delta")
+                                .small()
+                                .outline()
+                                .label("Open conversation in Delta")
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                    })
                     .children(run.thread.iter().map(|turn| {
                         let (icon, who, tint) = match turn.speaker {
                             Speaker::Person => (IconName::User, "You", cx.theme().magenta),

@@ -11,6 +11,8 @@ mod cards;
 #[allow(dead_code)]
 #[path = "../src/collect.rs"]
 mod collect;
+#[path = "../src/delta.rs"]
+mod delta;
 #[path = "../src/fixture.rs"]
 mod fixture;
 #[path = "../src/history.rs"]
@@ -879,4 +881,88 @@ fn history_follows_a_related_conversation_and_preserves_manual_zoom(cx: &mut Tes
     });
     bench.press("enter", cx);
     assert_eq!(bench.view(cx), View::Run(history::BENCHMARKS.into()));
+}
+
+const READINGS: &str = include_str!("fixtures/readings.json");
+const STATUS: &str = include_str!("fixtures/delta-status.json");
+
+#[test]
+fn only_a_unique_saved_status_can_link_a_delta_conversation() {
+    let link = |text: &str, status: &str| {
+        live::Snapshot::with_status(text, status)
+            .unwrap()
+            .fleet(1020)
+            .runs[0]
+            .delta
+            .as_ref()
+            .map(delta::Thread::url)
+    };
+    assert!(snapshot(READINGS).fleet(1020).runs[0].delta.is_none());
+    assert_eq!(
+        link(READINGS, STATUS).as_deref(),
+        Some("delta://thread/fixture-docs-42")
+    );
+    for invalid in [
+        String::new(),
+        "{".into(),
+        format!("[{STATUS},{STATUS}]"),
+        STATUS.replace("sample-agent", "another"),
+        STATUS.replace("\"docs-42\"", "\"another\""),
+        STATUS.replace("fixture-docs-42", "other"),
+        STATUS.replace("granted", "local_only"),
+        STATUS.replace("status", "append"),
+        STATUS.replacen('{', r#"{"error":{"code":"unavailable"},"#, 1),
+    ] {
+        assert_eq!(link(READINGS, &invalid), None, "{invalid}");
+    }
+    for id in [
+        "",
+        "../escape",
+        "id?open=1",
+        "x#subthread",
+        "https://example.org",
+    ] {
+        assert!(
+            link(
+                &READINGS.replace("fixture-docs-42", id),
+                &STATUS.replace("fixture-docs-42", id)
+            )
+            .is_none()
+        );
+    }
+    let mut readings: serde_json::Value = serde_json::from_str(READINGS).unwrap();
+    let mut second = readings["runs"][0].clone();
+    second["id"] = "other".into();
+    readings["runs"].as_array_mut().unwrap().push(second);
+    assert!(link(&readings.to_string(), STATUS).is_none());
+    let mut last = live::Snapshot::with_status(READINGS, STATUS).unwrap();
+    last.clear_links();
+    assert!(last.fleet(1020).runs[0].delta.is_none());
+}
+
+#[gpui_kit::test]
+fn saved_delta_link_disappears_on_refresh_without_status(cx: &mut TestAppContext) {
+    for size in [COMPACT, WIDE] {
+        let bench = Bench::open(size, cx);
+        refresh_bench(
+            &bench,
+            live::Snapshot::with_status(READINGS, STATUS)
+                .unwrap()
+                .fleet(1020),
+            cx,
+        );
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().clone();
+            host.update(cx, |host, cx| host.open(View::Run("docs".into()), cx));
+        });
+        bench.rest(cx);
+        bench.with(cx, |_, window, _| {
+            assert!(window.find("fleet-delta").visible());
+        });
+        refresh_bench(&bench, snapshot(READINGS).fleet(1020), cx);
+        assert_eq!(bench.view(cx), View::Run("docs".into()));
+        bench.with(cx, |_, window, _| {
+            assert!(window.try_find("fleet-delta").is_none())
+        });
+    }
 }

@@ -1,0 +1,11 @@
+{
+  "source": "Offline example",
+  "machines": [{
+    "id": "a", "name": "Build runner", "kind": "server", "system": "Linux",
+    "cores": 8, "memory_total_gb": 24, "readings": []
+  }],
+  "runs": [{
+    "id": "docs", "machine": "a", "title": "Build the docs", "model": "Example",
+    "delta": {"source": "sample-agent", "external_id": "docs-42", "thread_id": "fixture-docs-42"}
+  }]
+}
