@@ -1107,7 +1107,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             .child(self.zoom_controls(cx))
             .child(
                 Button::new("gwb-cycle-design-profile")
-                    .xsmall()
+                    .small()
                     .ghost()
                     .label(self.profile.label.clone())
                     .tooltip("Switch design profile")
