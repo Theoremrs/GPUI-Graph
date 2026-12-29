@@ -51,12 +51,14 @@ pub fn fleet() -> Fleet {
         runs: runs(),
         queue: vec![
             Job {
+                id: "integration-tests".into(),
                 title: "Integration tests".into(),
                 memory: 8.0,
                 cores: 4,
                 disk: 12.0,
             },
             Job {
+                id: "docs".into(),
                 title: "Build the docs".into(),
                 memory: 2.0,
                 cores: 2,

@@ -18,9 +18,31 @@ pub struct Checkout {
     pub commit: Option<&'static str>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Branch {
     pub name: &'static str,
+    /// In no particular order. No checkout speaks for the others.
     pub checkouts: &'static [Checkout],
+}
+
+impl Branch {
+    pub fn checkout(&self, run: &str) -> Option<&'static Checkout> {
+        self.checkouts.iter().find(|checkout| checkout.run == run)
+    }
+
+    /// What is known about the revision, taking every checkout into account.
+    pub fn revision(&self) -> String {
+        let known: Vec<_> = self.checkouts.iter().filter_map(|c| c.commit).collect();
+        let unverified = self.checkouts.len() - known.len();
+        match known.split_first() {
+            None => "Commit unverified".into(),
+            Some((first, rest)) if rest.iter().any(|other| other != first) => {
+                "Checkouts at different commits".into()
+            }
+            Some((commit, _)) if unverified == 0 => format!("Commit {commit}"),
+            Some((commit, _)) => format!("{commit} · {unverified} unverified"),
+        }
+    }
 }
 
 pub const BENCHMARKS: &str = "benchmarks";
@@ -98,16 +120,6 @@ pub const BRANCHES: &[Branch] = &[
     },
 ];
 
-pub fn checkout(run: &str) -> Option<(&'static Branch, &'static Checkout)> {
-    BRANCHES.iter().find_map(|branch| {
-        branch
-            .checkouts
-            .iter()
-            .find(|c| c.run == run)
-            .map(|c| (branch, c))
-    })
-}
-
 const MACHINES: f32 = 48.;
 const RUNS: f32 = MACHINES + 174. + 56.;
 const BRANCH: f32 = RUNS + 336. + 56.;
@@ -116,17 +128,22 @@ const GAP: f32 = 16.;
 
 pub struct History {
     pub canvas: CanvasRecord,
-    pub groups: BTreeMap<PlacementId, &'static Branch>,
+    pub groups: BTreeMap<PlacementId, Branch>,
 }
 
 impl History {
-    pub fn project(mut canvas: CanvasRecord, fleet: &Fleet, owner: &mut GraphOwner) -> Self {
+    pub fn project(
+        mut canvas: CanvasRecord,
+        fleet: &Fleet,
+        branches: &[Branch],
+        owner: &mut GraphOwner,
+    ) -> Self {
         canvas.context_mode = CanvasMode::History;
         canvas.placements.retain(|p| !matches!(&p.target, PlacementTarget::ActiveRun{run_id,..} if fleet.run(run_id).is_none()));
         let mut groups = BTreeMap::new();
         let mut rows = BTreeMap::new();
         let mut top = 48.;
-        for branch in BRANCHES {
+        for branch in branches {
             let id = PlacementId::new(format!("branch-{}", branch.name));
             let y = top + (branch.checkouts.len() - 1) as f32 * (HEIGHT + GAP) / 2.;
             let object = owner
@@ -145,7 +162,9 @@ impl History {
                 },
                 position: CanvasPoint::new(BRANCH, y),
             });
-            for entry in branch.checkouts {
+            // A recorded checkout can outlive its run. There is nothing to draw it from then.
+            let present = |entry: &&Checkout| fleet.run(entry.run).is_some();
+            for entry in branch.checkouts.iter().filter(present) {
                 rows.insert(entry.run, top);
                 top += HEIGHT + GAP;
                 canvas.connections.push(GraphConnection {
@@ -159,7 +178,15 @@ impl History {
                     },
                 });
             }
-            groups.insert(id, branch);
+            groups.insert(id, *branch);
+        }
+        // Runs nobody recorded a checkout for still belong to the picture.
+        for run in &fleet.runs {
+            rows.entry(run.id.as_str()).or_insert_with(|| {
+                let row = top;
+                top += HEIGHT + GAP;
+                row
+            });
         }
         for node in &mut canvas.placements {
             match &node.target {

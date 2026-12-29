@@ -25,6 +25,10 @@ pub const MACHINE_WIDTH: f32 = 304.0;
 pub const RUN_WIDTH: f32 = 232.0;
 /// Heights before the cards are measured.
 pub const QUEUE_HEIGHT: f32 = 148.5;
+/// The queue card with every job on it, as it is measured.
+pub const fn queue_height(jobs: usize) -> f32 {
+    92.0 + 43.0 * jobs as f32
+}
 /// The first preview leaves the first waiting job, halfway down its row below the header.
 pub const NEXT_JOB_PORT: f32 = 28.0 + 43.0 * 0.5;
 pub const MACHINE_HEIGHT: f32 = 114.0;
@@ -141,8 +145,12 @@ impl FleetHost {
                 let strain = self.strain_from(run);
                 let (icon, tint) = run_glyph(run.state, strain, cx);
                 let detail = if history.is_some() && !compact {
-                    let (_, entry) = crate::history::checkout(&key)?;
-                    format!("{} · {}", run.thread.last()?.at, entry.summary)
+                    match self.checkout(&key) {
+                        Some((_, entry)) => {
+                            format!("{} · {}", run.thread.last()?.at, entry.summary)
+                        }
+                        None => "No checkout recorded".into(),
+                    }
                 } else {
                     match strain {
                         Some(Strain::Memory) => {
@@ -164,20 +172,14 @@ impl FleetHost {
                 )
             }
             None => {
-                let branch = history?.groups.get(id)?;
-                let first = &branch.checkouts[0];
-                let detail = match (first.commit, branch.checkouts.len()) {
-                    (Some(commit), 2) => format!("Build {commit} · rig unverified"),
-                    (Some(commit), _) => format!("Commit {commit}"),
-                    _ => "Commit unverified".into(),
-                };
+                let branch = self.branch(id)?;
                 (
                     IconName::GitBranch,
                     palette.ink_muted,
                     branch.name.into(),
-                    detail,
+                    branch.revision(),
                     0.,
-                    View::Run(first.run.into()),
+                    View::Run(self.run_behind(&branch)?.into()),
                     false,
                     false,
                 )
@@ -278,15 +280,17 @@ impl FleetHost {
                     .trailing(trailing)
                     .dense(),
             );
+        let chosen = self.selected_job().map(|job| job.id.as_str());
         for (ix, job) in jobs.iter().enumerate() {
-            let selected = ix == self.selected_job;
+            let selected = Some(job.id.as_str()) == chosen;
+            let id = job.id.clone();
             sheet = sheet.child(
                 v_flex()
-                    .id(SharedString::from(format!("fleet-job-{}", job.title)))
+                    .id(SharedString::from(format!("fleet-job-{}", job.id)))
                     .role(gpui_kit::Role::Button)
                     .aria_label(format!("Preview capacity for {}", job.title))
                     .tab_index(0)
-                    .on_click(cx.listener(move |host, _, _, cx| host.select_job(ix, cx)))
+                    .on_click(cx.listener(move |host, _, _, cx| host.select_job(&id, cx)))
                     .when(selected && previewing, |row| {
                         row.bg(palette.active.opacity(0.1))
                     })

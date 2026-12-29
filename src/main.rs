@@ -13,6 +13,7 @@ mod host;
 mod live;
 mod look;
 mod pane;
+mod shelf;
 mod story;
 mod telemetry;
 
@@ -23,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use app::{FleetApp, TOOLBAR_HEIGHT, bind_keys};
 use collect::Host;
+use delta::Saved;
 use film::{COMPACT, WIDE};
 use gpui_kit::component::{ThemeMode, TitleBar};
 use gpui_kit::test::TestWindowExt as _;
@@ -225,7 +227,13 @@ fn read_live(path: &Path, status: Option<&Path>) -> Result<Snapshot, String> {
         None => Snapshot::parse(&text),
         Some(file) => {
             let saved = std::fs::read_to_string(file).unwrap_or_default();
-            Snapshot::with_status(&text, &saved)
+            // Without a time it was saved, a match is shown but never offered as a link.
+            let age = std::fs::metadata(file)
+                .and_then(|file| file.modified())
+                .ok()
+                .and_then(|at| SystemTime::now().duration_since(at).ok())
+                .and_then(|age| u32::try_from(age.as_secs()).ok());
+            Snapshot::with_status(&text, &Saved::parse(&saved, age))
         }
     }
 }

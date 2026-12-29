@@ -27,6 +27,9 @@ mod look;
 #[path = "../src/pane.rs"]
 mod pane;
 #[allow(dead_code)]
+#[path = "../src/shelf.rs"]
+mod shelf;
+#[allow(dead_code)]
 #[path = "../src/story.rs"]
 mod story;
 #[path = "../src/telemetry.rs"]
@@ -34,7 +37,7 @@ mod telemetry;
 
 use app::{FleetApp, bind_keys};
 use fixture::{BUILD, INDEX_RUN, LAPTOP, MINI, RIG, RUNNER, fleet};
-use gpui_graph::{CanvasPoint, ViewportTransform};
+use gpui_graph::{CanvasPoint, CanvasRect, ViewportTransform};
 use gpui_graph_canvas::GraphCanvasHost as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -765,9 +768,7 @@ fn changing_jobs_moves_the_preview_port_and_refresh_rechecks_fit(cx: &mut TestAp
         })
     };
     let first = port(&bench, cx);
-    bench.with(cx, |_, window, cx| {
-        window.click("fleet-job-Build the docs", cx)
-    });
+    bench.with(cx, |_, window, cx| window.click("fleet-job-docs", cx));
     bench.rest(cx);
     assert!(port(&bench, cx).y > first.y + 15.);
     let mut changed = fleet();
@@ -861,7 +862,9 @@ fn history_follows_a_related_conversation_and_preserves_manual_zoom(cx: &mut Tes
     bench.press("cmd-2", cx);
     bench.press("enter", cx);
     assert_eq!(bench.view(cx), View::Run(INDEX_RUN.into()));
-    bench.with(cx, |_, window, cx| window.click("fleet-related", cx));
+    bench.with(cx, |_, window, cx| {
+        window.click("fleet-related-benchmarks", cx)
+    });
     bench.rest(cx);
     assert_eq!(bench.view(cx), View::Run(history::BENCHMARKS.into()));
     bench.press("escape", cx);
@@ -884,34 +887,40 @@ fn history_follows_a_related_conversation_and_preserves_manual_zoom(cx: &mut Tes
 }
 
 const READINGS: &str = include_str!("fixtures/readings.json");
-const STATUS: &str = include_str!("fixtures/delta-status.json");
+const EXAMPLE_STATUS: &str = include_str!("fixtures/delta-status.json");
+
+/// The shipped example as a real status would look: without the mark that says it is made up.
+fn status() -> String {
+    EXAMPLE_STATUS.replace("\"sample\": true,", "")
+}
+
+fn matched(text: &str, status: &str, age_s: Option<u32>) -> live::Snapshot {
+    live::Snapshot::with_status(text, &delta::Saved::parse(status, age_s)).unwrap()
+}
 
 #[test]
 fn only_a_unique_saved_status_can_link_a_delta_conversation() {
+    let status = status();
+    let status = status.as_str();
     let link = |text: &str, status: &str| {
-        live::Snapshot::with_status(text, status)
-            .unwrap()
-            .fleet(1020)
-            .runs[0]
-            .delta
-            .as_ref()
-            .map(delta::Thread::url)
+        let fleet = matched(text, status, Some(5)).fleet(1020);
+        fleet.runs[0].delta.as_ref().and_then(delta::Thread::url)
     };
     assert!(snapshot(READINGS).fleet(1020).runs[0].delta.is_none());
     assert_eq!(
-        link(READINGS, STATUS).as_deref(),
+        link(READINGS, status).as_deref(),
         Some("delta://thread/fixture-docs-42")
     );
     for invalid in [
         String::new(),
         "{".into(),
-        format!("[{STATUS},{STATUS}]"),
-        STATUS.replace("sample-agent", "another"),
-        STATUS.replace("\"docs-42\"", "\"another\""),
-        STATUS.replace("fixture-docs-42", "other"),
-        STATUS.replace("granted", "local_only"),
-        STATUS.replace("status", "append"),
-        STATUS.replacen('{', r#"{"error":{"code":"unavailable"},"#, 1),
+        format!("[{status},{status}]"),
+        status.replace("sample-agent", "another"),
+        status.replace("\"docs-42\"", "\"another\""),
+        status.replace("fixture-docs-42", "other"),
+        status.replace("granted", "local_only"),
+        status.replace("status", "append"),
+        status.replacen('{', r#"{"error":{"code":"unavailable"},"#, 1),
     ] {
         assert_eq!(link(READINGS, &invalid), None, "{invalid}");
     }
@@ -925,7 +934,7 @@ fn only_a_unique_saved_status_can_link_a_delta_conversation() {
         assert!(
             link(
                 &READINGS.replace("fixture-docs-42", id),
-                &STATUS.replace("fixture-docs-42", id)
+                &status.replace("fixture-docs-42", id)
             )
             .is_none()
         );
@@ -934,8 +943,8 @@ fn only_a_unique_saved_status_can_link_a_delta_conversation() {
     let mut second = readings["runs"][0].clone();
     second["id"] = "other".into();
     readings["runs"].as_array_mut().unwrap().push(second);
-    assert!(link(&readings.to_string(), STATUS).is_none());
-    let mut last = live::Snapshot::with_status(READINGS, STATUS).unwrap();
+    assert!(link(&readings.to_string(), status).is_none());
+    let mut last = matched(READINGS, status, Some(5));
     last.clear_links();
     assert!(last.fleet(1020).runs[0].delta.is_none());
 }
@@ -946,9 +955,7 @@ fn saved_delta_link_disappears_on_refresh_without_status(cx: &mut TestAppContext
         let bench = Bench::open(size, cx);
         refresh_bench(
             &bench,
-            live::Snapshot::with_status(READINGS, STATUS)
-                .unwrap()
-                .fleet(1020),
+            matched(READINGS, &status(), Some(5)).fleet(1020),
             cx,
         );
         bench.with(cx, |app, _, cx| {
@@ -1049,4 +1056,258 @@ fn an_empty_sample_history_does_not_invent_a_last_seen_time() {
     assert_eq!(machine.seconds_since_heard(), None);
     assert!(matches!(fit(machine, &fleet.queue[0]), Fit::CannotTell(_)));
     assert!(best_place(&fleet.machines, &fleet.queue[0]).is_none());
+}
+
+// Review of the first implementation: identity, layout and history
+
+/// Where every card is drawn, in canvas units.
+fn drawn(
+    bench: &Bench,
+    cx: &mut TestAppContext,
+) -> std::collections::BTreeMap<Subject, CanvasRect> {
+    bench.with(cx, |app, _, cx| {
+        let app = app.read(cx);
+        let host = app.host().read(cx);
+        let layout = app.canvas().read(cx).last_resolved_layout().unwrap();
+        layout
+            .node_rects
+            .iter()
+            .filter_map(|(id, rect)| Some((host.subject(id)?, *rect)))
+            .collect()
+    })
+}
+
+fn assert_nothing_overlaps(cards: &std::collections::BTreeMap<Subject, CanvasRect>) {
+    for (a, first) in cards {
+        for (b, second) in cards {
+            assert!(
+                a == b || !first.intersects_with_gap(second, 0.0),
+                "{a:?} {first:?} overlaps {b:?} {second:?}"
+            );
+        }
+    }
+}
+
+fn another_run(id: &str, machine: &str) -> telemetry::Run {
+    let mut run = fleet().run("release-notes").unwrap().clone();
+    run.id = id.into();
+    run.title = format!("Another {id}");
+    run.machine = machine.into();
+    run
+}
+
+#[gpui_kit::test]
+fn new_runs_go_around_a_card_someone_moved_and_leave_the_rest_alone(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let before = drawn(&bench, cx);
+    // Right where the next run of the laptop would go.
+    let laptop = before[&Subject::Run("filter-review".into())];
+    let spot = CanvasPoint::new(laptop.x, laptop.bottom() + 14.0);
+    let moved = Subject::Run("link-check".into());
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().clone();
+        host.update(cx, |host, cx| {
+            let canvas = host.active_canvas_id(cx).unwrap();
+            let card = host.placement_of(moved.clone()).unwrap().clone();
+            host.move_placement(&canvas, &card, spot, cx);
+        });
+    });
+    bench.rest(cx);
+    let before = drawn(&bench, cx);
+    let mut next = fleet();
+    next.runs
+        .extend(["n1", "n2", "n3"].map(|id| another_run(id, LAPTOP)));
+    refresh_bench(&bench, next, cx);
+    let after = drawn(&bench, cx);
+    assert_nothing_overlaps(&after);
+    for (subject, rect) in &before {
+        assert_eq!(&after[subject], rect, "{subject:?} was pushed aside");
+    }
+    assert_eq!(after.len(), before.len() + 3);
+}
+
+#[gpui_kit::test]
+fn the_previewed_job_stays_the_same_job_when_the_queue_changes(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().clone();
+        host.update(cx, |host, cx| host.select_job("docs", cx));
+    });
+    let previewed = |bench: &Bench, cx: &mut TestAppContext| {
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().read(cx);
+            host.preview().map(|preview| preview.job.title.clone())
+        })
+    };
+    assert_eq!(previewed(&bench, cx).as_deref(), Some("Build the docs"));
+    let mut next = fleet();
+    next.queue.reverse();
+    refresh_bench(&bench, next, cx);
+    assert_eq!(previewed(&bench, cx).as_deref(), Some("Build the docs"));
+    let mut next = fleet();
+    next.queue.truncate(1);
+    refresh_bench(&bench, next, cx);
+    assert_eq!(previewed(&bench, cx), None, "another job is not a stand-in");
+}
+
+#[gpui_kit::test]
+fn a_shared_branch_leads_back_to_the_run_it_was_reached_from(cx: &mut TestAppContext) {
+    for origin in [INDEX_RUN, history::BENCHMARKS] {
+        let bench = Bench::open(WIDE, cx);
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().clone();
+            host.update(cx, |host, cx| host.open(View::Run(origin.into()), cx));
+        });
+        bench.rest(cx);
+        bench.press("escape", cx);
+        bench.press("escape", cx);
+        // Stepping out went through the machine, so choose the run again.
+        bench.with(cx, |app, window, cx| {
+            let app = app.read(cx);
+            let run = app
+                .host()
+                .read(cx)
+                .placement_of(Subject::Run(origin.into()));
+            let run = run.unwrap().clone();
+            let canvas = app.canvas().clone();
+            canvas.update(cx, |canvas, cx| canvas.focus_placement(&run, window, cx));
+        });
+        bench.press("cmd-2", cx);
+        bench.with(cx, |app, window, cx| {
+            let app = app.read(cx);
+            let history = app.host().read(cx).history().unwrap();
+            let shared = history
+                .groups
+                .iter()
+                .find(|(_, branch)| branch.name == "search/index-v2")
+                .unwrap()
+                .0
+                .clone();
+            let canvas = app.canvas().clone();
+            canvas.update(cx, |canvas, cx| canvas.focus_placement(&shared, window, cx));
+        });
+        bench.press("enter", cx);
+        assert_eq!(bench.view(cx), View::Run(origin.into()));
+    }
+}
+
+#[test]
+fn a_shipped_example_never_offers_a_conversation_to_open() {
+    let thread = matched(READINGS, EXAMPLE_STATUS, Some(0)).fleet(1020).runs[0]
+        .delta
+        .clone()
+        .expect("the example does match");
+    assert_eq!(thread.url(), None, "there is no such conversation");
+    assert!(thread.evidence().contains("no conversation to open"));
+}
+
+#[test]
+fn an_old_or_undated_delta_status_is_shown_but_not_offered_as_a_link() {
+    let thread = |age| {
+        matched(READINGS, &status(), age).fleet(1020).runs[0]
+            .delta
+            .clone()
+            .unwrap()
+    };
+    assert!(thread(Some(600)).url().is_some());
+    assert!(thread(Some(601)).url().is_none());
+    assert!(thread(Some(601)).evidence().contains("10 min ago"));
+    assert!(thread(None).url().is_none());
+}
+
+/// Recorded in every order, and with the known commit in every place.
+#[gpui_kit::test]
+fn the_order_of_checkouts_never_decides_what_a_branch_says_or_opens(cx: &mut TestAppContext) {
+    use history::{BENCHMARKS, Branch, Checkout};
+    const fn at(run: &'static str, commit: Option<&'static str>) -> Checkout {
+        Checkout {
+            run,
+            summary: "",
+            commit,
+        }
+    }
+    const THIRD: &str = "type-check";
+    const FORWARD: &[Checkout] = &[
+        at(INDEX_RUN, Some("a1")),
+        at(BENCHMARKS, None),
+        at(THIRD, None),
+    ];
+    const BACKWARD: &[Checkout] = &[
+        at(THIRD, None),
+        at(BENCHMARKS, None),
+        at(INDEX_RUN, Some("a1")),
+    ];
+    const ELSEWHERE: &[Checkout] = &[
+        at(INDEX_RUN, None),
+        at(BENCHMARKS, Some("a1")),
+        at(THIRD, None),
+    ];
+    let bench = Bench::open(WIDE, cx);
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().clone();
+        host.update(cx, |host, cx| {
+            let branch = |checkouts| Branch {
+                name: "b",
+                checkouts,
+            };
+            assert_eq!(branch(FORWARD).revision(), "a1 · 2 unverified");
+            assert_eq!(branch(BACKWARD).revision(), "a1 · 2 unverified");
+            assert_eq!(host.run_behind(&branch(FORWARD)), Some(INDEX_RUN));
+            assert_eq!(host.run_behind(&branch(BACKWARD)), Some(INDEX_RUN));
+            assert_eq!(host.run_behind(&branch(ELSEWHERE)), Some(BENCHMARKS));
+            host.open(View::Run(THIRD.into()), cx);
+            for checkouts in [FORWARD, BACKWARD, ELSEWHERE] {
+                assert_eq!(host.run_behind(&branch(checkouts)), Some(THIRD));
+            }
+            const APART: &[Checkout] = &[at(INDEX_RUN, Some("a1")), at(BENCHMARKS, Some("b2"))];
+            assert_eq!(branch(APART).revision(), "Checkouts at different commits");
+            host.open(View::Fleet, cx);
+            host.branches = vec![branch(BACKWARD)];
+        });
+    });
+    // Three wires meet in one branch, the other runs have no checkout, and nothing is lost.
+    bench.press("cmd-2", cx);
+    bench.with(cx, |app, _, cx| {
+        assert_geometry(app, cx);
+        let host = app.read(cx).host().read(cx);
+        let to_branches = host
+            .connections()
+            .iter()
+            .filter(|wire| wire.relationship == gpui_graph::RelationshipKind::Contains);
+        assert_eq!(to_branches.count(), 3);
+    });
+}
+
+#[gpui_kit::test]
+fn a_machine_that_drops_out_and_returns_moves_nothing(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let before = drawn(&bench, cx);
+    let mut gone = fleet();
+    let mini = gone.machines.iter_mut().find(|m| m.id == MINI).unwrap();
+    mini.link = Link::Offline { last_seen_s: 700 };
+    refresh_bench(&bench, gone, cx);
+    for (subject, rect) in drawn(&bench, cx) {
+        let was = before[&subject];
+        assert_eq!((rect.x, rect.y), (was.x, was.y), "{subject:?}");
+    }
+    refresh_bench(&bench, fleet(), cx);
+    assert_eq!(drawn(&bench, cx), before);
+}
+
+#[gpui_kit::test]
+fn a_run_that_changes_machine_goes_to_stand_beside_it(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let before = drawn(&bench, cx);
+    let mut next = fleet();
+    let run = next.runs.iter_mut().find(|r| r.id == "api-tests").unwrap();
+    run.machine = MINI.into();
+    refresh_bench(&bench, next, cx);
+    let after = drawn(&bench, cx);
+    assert_nothing_overlaps(&after);
+    let moved = Subject::Run("api-tests".into());
+    for (subject, rect) in before.iter().filter(|(subject, _)| **subject != moved) {
+        assert_eq!(&after[subject], rect, "{subject:?}");
+    }
+    let mini = after[&Subject::Machine(MINI.into())];
+    assert!((after[&moved].center().y - mini.center().y).abs() < 120.0);
 }

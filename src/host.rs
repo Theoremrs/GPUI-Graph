@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 
 use gpui_graph::{
-    CanvasId, CanvasPlacement, CanvasPoint, CanvasRecord, ConnectionEndpoint, ConnectionId,
-    ConnectionTarget, DependencyAvailability, GraphConnection, GraphOwner, MeasuredNodeSize,
-    OperationRegistry, PlacementId, PlacementTarget, RelationshipKind,
+    CanvasId, CanvasPlacement, CanvasPoint, CanvasRecord, CanvasRect, ConnectionEndpoint,
+    ConnectionId, ConnectionTarget, DependencyAvailability, GraphConnection, GraphOwner,
+    MeasuredNodeSize, OperationRegistry, PlacementId, PlacementTarget, RelationshipKind,
 };
 use gpui_graph_canvas::{
     CanvasCaption, CanvasPalette, EdgeDecoration, EdgeEmphasis, EdgeLabelPolicy,
@@ -18,10 +18,11 @@ use gpui_kit::{AnyElement, App, Context, Hsla, Window};
 
 use crate::cards::{
     MACHINE_HEIGHT, MACHINE_WIDTH, NEXT_JOB_PORT, OFFLINE_HEIGHT, QUEUE_HEIGHT, QUEUE_WIDTH,
-    RUN_HEIGHT, RUN_WIDTH,
+    RUN_HEIGHT, RUN_WIDTH, queue_height,
 };
-use crate::history::History;
+use crate::history::{BRANCHES, Branch, Checkout, History};
 use crate::look::{level_color, strained};
+use crate::shelf::nearest_room;
 use crate::telemetry::{Fleet, Job, Level, Machine, Origin, Run, RunState, Strain, best_place};
 
 const QUEUE_ID: &str = "queue";
@@ -29,11 +30,15 @@ const QUEUE_ID: &str = "queue";
 const ORIGIN: f32 = 48.0;
 const QUEUE_GAP: f32 = 124.0;
 const RUN_GAP: f32 = 60.0;
+const MACHINES_X: f32 = ORIGIN + QUEUE_WIDTH + QUEUE_GAP;
+const RUNS_X: f32 = MACHINES_X + MACHINE_WIDTH + RUN_GAP;
+/// From one column of runs to the next, when a machine has more than fit beside it.
+const COLUMN: f32 = RUN_WIDTH + RUN_GAP;
 const ROW_GAP: f32 = 16.0;
 /// Space between runs on the same machine, the least the graph allows between any two cards.
 pub const RUN_ROW_GAP: f32 = 14.0;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Subject {
     Queue,
     Machine(String),
@@ -66,6 +71,14 @@ enum Light {
     Simulated,
 }
 
+fn machine_height(machine: &Machine) -> f32 {
+    if machine.is_online() {
+        MACHINE_HEIGHT
+    } else {
+        OFFLINE_HEIGHT
+    }
+}
+
 type Lights = Arc<RwLock<BTreeMap<ConnectionId, Light>>>;
 
 pub struct FleetHost {
@@ -76,9 +89,14 @@ pub struct FleetHost {
     moved: BTreeSet<PlacementId>,
     selected: Option<PlacementId>,
     view: View,
-    pub selected_job: usize,
+    /// The queued job someone chose. The first one in the queue stands in until then.
+    chosen_job: Option<String>,
     history: Option<History>,
     in_history: bool,
+    /// Recorded checkouts of the sample fleet.
+    pub branches: Vec<Branch>,
+    /// The run last chosen, which is where a branch leads back to.
+    last_run: Option<String>,
     preview: Option<Preview>,
     lights: Lights,
 }
@@ -99,13 +117,15 @@ impl FleetHost {
             moved: BTreeSet::new(),
             selected: None,
             view: View::Fleet,
-            selected_job: 0,
+            chosen_job: None,
             history: None,
             in_history: false,
+            branches: BRANCHES.to_vec(),
+            last_run: None,
             preview: None,
             lights: Lights::default(),
         };
-        host.lay_out();
+        host.arrange_afresh();
         host.relight();
         host
     }
@@ -151,12 +171,34 @@ impl FleetHost {
                 .zip(&self.fleet.runs)
                 .any(|(a, b)| a.id != b.id || a.machine != b.machine || a.title != b.title);
 
-        let previewing = self.preview.is_some();
+        let rehomed: BTreeSet<_> = fleet
+            .runs
+            .iter()
+            .filter(|run| {
+                self.fleet
+                    .run(&run.id)
+                    .is_some_and(|old| old.machine != run.machine)
+            })
+            .map(|run| run.id.clone())
+            .collect();
+        // There is no arrangement to remember yet when none of these machines was here before, or
+        // when one answers for the first time and nobody has chosen or moved anything.
+        let known = |machine: &Machine| self.fleet.machine(&machine.id);
+        let untouched =
+            self.moved.is_empty() && self.selected.is_none() && self.view == View::Fleet;
+        let starting = fleet.machines.iter().all(|m| known(m).is_none())
+            || untouched
+                && fleet
+                    .machines
+                    .iter()
+                    .any(|m| m.cores > 0 && known(m).is_some_and(|old| old.cores == 0));
+
+        let previewed = self.preview.as_ref().map(|preview| preview.job.id.clone());
         self.clear_preview();
         self.fleet = fleet;
-        if self.selected_job >= self.fleet.queue.len() {
-            self.selected_job = 0;
-        }
+        let waits = |id: &String| self.fleet.queue.iter().any(|job| job.id == *id);
+        self.chosen_job = self.chosen_job.take().filter(waits);
+        let previewed = previewed.filter(waits);
         if changed {
             let stale: Vec<_> = self
                 .connections()
@@ -203,21 +245,23 @@ impl FleetHost {
             if self.open_machine().is_none() {
                 self.view = View::Fleet;
             }
-            self.lay_out();
+            if starting {
+                self.arrange_afresh();
+            } else {
+                self.make_room(&rehomed);
+            }
         }
-        if previewing {
-            self.toggle_preview(cx);
-        } else {
-            self.relight();
-            cx.notify();
+        // The same job is compared again. When it has left, no other job takes its place.
+        if let Some(id) = previewed {
+            self.preview_job(&id);
         }
+        self.relight();
+        cx.notify();
     }
 
-    /// Queue, machines and runs in three columns. Runs are centred on the machine they live on, so
-    /// a single run is reached by a straight line.
-    fn lay_out(&mut self) {
-        let machines_x = ORIGIN + QUEUE_WIDTH + QUEUE_GAP;
-        let runs_x = machines_x + MACHINE_WIDTH + RUN_GAP;
+    /// Queue, machines and runs in three columns, as if nobody had seen the fleet before. Runs are
+    /// centred on the machine they live on, so a single run is reached by a straight line.
+    fn arrange_afresh(&mut self) {
         let mut top = ORIGIN;
         let mut runs_below = ORIGIN;
         let mut queue_y = 0.0;
@@ -227,95 +271,189 @@ impl FleetHost {
             .first()
             .and_then(|job| best_place(&fleet.machines, job));
         for machine in &fleet.machines {
-            let height = if machine.is_online() {
-                MACHINE_HEIGHT
-            } else {
-                OFFLINE_HEIGHT
-            };
-            let port = height * 0.5;
+            let port = machine_height(machine) * 0.5;
             let runs: Vec<&Run> = fleet.runs_on(&machine.id).collect();
             let block = (runs.len() as f32 * (RUN_HEIGHT + RUN_ROW_GAP) - RUN_ROW_GAP).max(0.0);
             // More runs than fit beside one machine push it down, clear of the runs above.
             top += (runs_below - (top + port - block * 0.5)).max(0.0);
-            self.place(
-                Subject::Machine(machine.id.clone()),
-                PlacementTarget::Machine {
-                    resource_id: machine.id.clone(),
-                    label: machine.name.clone(),
-                },
-                CanvasPoint::new(machines_x, top),
-            );
+            self.place_machine(machine, CanvasPoint::new(MACHINES_X, top));
             if best.is_some_and(|best| best.id == machine.id) {
                 queue_y = top + port - NEXT_JOB_PORT;
             }
             let mut run_y = top + port - block * 0.5;
             for run in runs {
-                self.place(
-                    Subject::Run(run.id.clone()),
-                    PlacementTarget::ActiveRun {
-                        run_id: run.id.clone(),
-                        thread_title: run.title.clone(),
-                    },
-                    CanvasPoint::new(runs_x, run_y),
-                );
-                let assigned = self.connections().iter().any(|wire| {
-                    matches!(&wire.to, ConnectionTarget::WorkAssignment { work_id } if *work_id == run.id)
-                });
-                if !assigned {
-                    self.wire(
-                        RelationshipKind::AssignedTo,
-                        ConnectionEndpoint::MachineNode {
-                            resource_id: machine.id.clone(),
-                        },
-                        ConnectionTarget::WorkAssignment {
-                            work_id: run.id.clone(),
-                        },
-                    );
-                }
+                self.place_run(run, CanvasPoint::new(RUNS_X, run_y));
                 run_y += RUN_HEIGHT + RUN_ROW_GAP;
             }
             if block > 0.0 {
                 runs_below = run_y;
             }
-            top += height + ROW_GAP;
+            // Room for the whole card, so that a machine can come back without pushing others.
+            top += MACHINE_HEIGHT + ROW_GAP;
         }
+        if self
+            .placement_of(Subject::Queue)
+            .is_none_or(|id| !self.moved.contains(id))
+        {
+            self.place(
+                Subject::Queue,
+                PlacementTarget::ActiveRun {
+                    run_id: QUEUE_ID.into(),
+                    thread_title: "Queue".into(),
+                },
+                CanvasPoint::new(ORIGIN, queue_y),
+            );
+        }
+    }
+
+    /// Find room for what is new. Every card that is already there stays exactly where it is.
+    /// `rehomed` are runs that now live on another machine, which go to stand beside it.
+    fn make_room(&mut self, rehomed: &BTreeSet<String>) {
+        let fleet = self.fleet.clone();
+        for machine in &fleet.machines {
+            let known = self.position_of(Subject::Machine(machine.id.clone()));
+            let position = known.unwrap_or_else(|| {
+                let below = fleet
+                    .machines
+                    .iter()
+                    .filter_map(|other| self.position_of(Subject::Machine(other.id.clone())))
+                    .map(|at| at.y + MACHINE_HEIGHT + ROW_GAP)
+                    .fold(ORIGIN, f32::max);
+                let wanted = CanvasRect::new(MACHINES_X, below, MACHINE_WIDTH, MACHINE_HEIGHT);
+                nearest_room(wanted, &self.occupied(None), COLUMN)
+            });
+            self.place_machine(machine, position);
+        }
+        for run in &fleet.runs {
+            let subject = Subject::Run(run.id.clone());
+            let stays = !rehomed.contains(&run.id)
+                || self
+                    .placement_of(subject.clone())
+                    .is_some_and(|id| self.moved.contains(id));
+            let known = self.position_of(subject.clone()).filter(|_| stays);
+            let position = known.unwrap_or_else(|| self.room_beside_machine(run, &subject));
+            self.place_run(run, position);
+        }
+    }
+
+    fn room_beside_machine(&self, run: &Run, subject: &Subject) -> CanvasPoint {
+        let machine = self.fleet.machine(&run.machine);
+        let at = self
+            .position_of(Subject::Machine(run.machine.clone()))
+            .unwrap_or_default();
+        let x = at.x + MACHINE_WIDTH + RUN_GAP;
+        let port = machine.map_or(MACHINE_HEIGHT, machine_height) * 0.5;
+        // Below the runs already there, or level with the machine when it is the first.
+        let below = self
+            .fleet
+            .runs_on(&run.machine)
+            .filter(|other| other.id != run.id)
+            .filter_map(|other| self.position_of(Subject::Run(other.id.clone())))
+            .filter(|other| (other.x - x).abs() < 1.0)
+            .map(|other| other.y + RUN_HEIGHT + RUN_ROW_GAP)
+            .reduce(f32::max);
+        let y = below.unwrap_or(at.y + port - RUN_HEIGHT * 0.5);
+        nearest_room(
+            CanvasRect::new(x, y, RUN_WIDTH, RUN_HEIGHT),
+            &self.occupied(Some(subject)),
+            COLUMN,
+        )
+    }
+
+    /// The space every card has to itself, apart from `except`.
+    fn occupied(&self, except: Option<&Subject>) -> Vec<CanvasRect> {
+        self.base()
+            .placements
+            .iter()
+            .filter_map(|placement| {
+                let subject = self.subjects.get(&placement.placement_id)?;
+                (Some(subject) != except).then(|| self.space_of(subject, placement.position))
+            })
+            .collect()
+    }
+
+    /// Machines keep room for their whole card, also while it is reduced to one line.
+    fn space_of(&self, subject: &Subject, at: CanvasPoint) -> CanvasRect {
+        let (width, height) = match subject {
+            Subject::Machine(_) => (MACHINE_WIDTH, MACHINE_HEIGHT),
+            Subject::Run(_) => (RUN_WIDTH, RUN_HEIGHT),
+            Subject::Queue => (QUEUE_WIDTH, queue_height(self.fleet.queue.len())),
+        };
+        CanvasRect::new(at.x, at.y, width, height)
+    }
+
+    fn position_of(&self, subject: Subject) -> Option<CanvasPoint> {
+        let id = self.placement_of(subject)?;
+        self.base()
+            .placements
+            .iter()
+            .find(|placement| placement.placement_id == *id)
+            .map(|placement| placement.position)
+    }
+
+    /// The fleet's own canvas, without anything drawn over it.
+    fn base(&self) -> &CanvasRecord {
+        self.owner
+            .canvas(&self.canvas_id)
+            .expect("the fleet's canvas lives as long as its host")
+    }
+
+    fn place_machine(&mut self, machine: &Machine, position: CanvasPoint) {
         self.place(
-            Subject::Queue,
-            PlacementTarget::ActiveRun {
-                run_id: QUEUE_ID.into(),
-                thread_title: "Queue".into(),
+            Subject::Machine(machine.id.clone()),
+            PlacementTarget::Machine {
+                resource_id: machine.id.clone(),
+                label: machine.name.clone(),
             },
-            CanvasPoint::new(ORIGIN, queue_y),
+            position,
         );
     }
 
-    fn place(&mut self, subject: Subject, target: PlacementTarget, position: CanvasPoint) {
-        if let Some(id) = self.placement_of(subject.clone()).cloned() {
-            let current = self
-                .owner
-                .canvas(&self.canvas_id)
-                .unwrap()
-                .placements
-                .iter()
-                .find(|p| p.placement_id == id)
-                .unwrap();
-            let position = if self.moved.contains(&id) {
-                current.position
-            } else {
-                position
-            };
-            if current.position != position || current.target != target {
-                self.owner
-                    .update_external_reference(&self.canvas_id, &id, target, position)
-                    .expect("same reference");
-            }
-            return;
+    /// Place a run and wire it to its machine, which is placed already.
+    fn place_run(&mut self, run: &Run, position: CanvasPoint) {
+        self.place(
+            Subject::Run(run.id.clone()),
+            PlacementTarget::ActiveRun {
+                run_id: run.id.clone(),
+                thread_title: run.title.clone(),
+            },
+            position,
+        );
+        let assigned = self.base().connections.iter().any(
+            |wire| matches!(&wire.to, ConnectionTarget::WorkAssignment { work_id } if *work_id == run.id),
+        );
+        if !assigned {
+            self.wire(
+                RelationshipKind::AssignedTo,
+                ConnectionEndpoint::MachineNode {
+                    resource_id: run.machine.clone(),
+                },
+                ConnectionTarget::WorkAssignment {
+                    work_id: run.id.clone(),
+                },
+            );
         }
-        let placement_id = self
-            .owner
-            .place_external_reference(&self.canvas_id, target, position)
-            .expect("a fleet fits on one canvas");
-        self.subjects.insert(placement_id, subject);
+    }
+
+    fn place(&mut self, subject: Subject, target: PlacementTarget, position: CanvasPoint) {
+        let Some(id) = self.placement_of(subject.clone()).cloned() else {
+            let placement_id = self
+                .owner
+                .place_external_reference(&self.canvas_id, target, position)
+                .expect("a fleet fits on one canvas");
+            self.subjects.insert(placement_id, subject);
+            return;
+        };
+        let unchanged = self.base().placements.iter().any(|placement| {
+            placement.placement_id == id
+                && placement.position == position
+                && placement.target == target
+        });
+        if !unchanged {
+            self.owner
+                .update_external_reference(&self.canvas_id, &id, target, position)
+                .expect("same reference");
+        }
     }
 
     fn wire(
@@ -341,20 +479,49 @@ impl FleetHost {
         self.clear_preview();
         if show && self.history.is_none() {
             let canvas = self.owner.canvas(&self.canvas_id).unwrap().clone();
-            self.history = Some(History::project(canvas, &self.fleet, &mut self.owner));
+            self.history = Some(History::project(
+                canvas,
+                &self.fleet,
+                &self.branches,
+                &mut self.owner,
+            ));
         }
-        if !show
-            && let Some(entry) = self
-                .selected
-                .as_ref()
-                .and_then(|id| self.history()?.groups.get(id))
-        {
+        if !show && let Some(branch) = self.selected.as_ref().and_then(|id| self.branch(id)) {
             self.selected = self
-                .placement_of(Subject::Run(entry.checkouts[0].run.into()))
+                .run_behind(&branch)
+                .and_then(|run| self.placement_of(Subject::Run(run.into())))
                 .cloned();
         }
         self.in_history = show;
         self.open(View::Fleet, cx);
+    }
+
+    pub fn branch(&self, placement_id: &PlacementId) -> Option<Branch> {
+        self.history()?.groups.get(placement_id).copied()
+    }
+
+    pub fn checkout(&self, run: &str) -> Option<(Branch, &'static Checkout)> {
+        self.branches
+            .iter()
+            .find_map(|branch| Some((*branch, branch.checkout(run)?)))
+    }
+
+    /// The run a branch leads to: the one it was reached from, or else the only one whose commit is
+    /// known. The order the checkouts happen to be recorded in never decides.
+    pub fn run_behind(&self, branch: &Branch) -> Option<&'static str> {
+        let present = || {
+            branch
+                .checkouts
+                .iter()
+                .filter(|entry| self.fleet.run(entry.run).is_some())
+        };
+        let last = self.last_run.as_deref();
+        let mut verified = present().filter(|entry| entry.commit.is_some());
+        present()
+            .find(|entry| Some(entry.run) == last)
+            .or(verified.next().filter(|_| verified.next().is_none()))
+            .or(present().min_by_key(|entry| entry.run))
+            .map(|entry| entry.run)
     }
 
     /// Priority order for repeated visits. An offline machine represents its
@@ -468,6 +635,9 @@ impl FleetHost {
             self.selected = self.placement_of(subject).cloned();
             self.clear_preview();
         }
+        if let View::Run(run) = &view {
+            self.last_run = Some(run.clone());
+        }
         self.view = view;
         self.relight();
         cx.notify();
@@ -493,13 +663,21 @@ impl FleetHost {
     }
 
     /// Change the what-if without changing the queue or dispatching work.
-    pub fn select_job(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.fleet.queue.len() {
-            return;
-        }
-        self.selected_job = ix;
+    pub fn select_job(&mut self, id: &str, cx: &mut Context<Self>) {
         self.clear_preview();
-        self.toggle_preview(cx);
+        self.chosen_job = Some(id.into());
+        self.preview_job(id);
+        self.relight();
+        cx.notify();
+    }
+
+    /// The job a preview is about, or would be.
+    pub fn selected_job(&self) -> Option<&Job> {
+        let queue = &self.fleet.queue;
+        queue
+            .iter()
+            .find(|job| Some(&job.id) == self.chosen_job.as_ref())
+            .or(queue.first())
     }
 
     /// Compare the selected job with every machine and draw where it would go. Nothing leaves this
@@ -507,29 +685,36 @@ impl FleetHost {
     pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
         if self.preview.is_some() {
             self.clear_preview();
-        } else if let Some(job) = self.fleet.queue.get(self.selected_job).cloned() {
-            let machine = best_place(&self.fleet.machines, &job).map(|machine| machine.id.clone());
-            let connection = machine
-                .clone()
-                .and_then(|id| self.placement_of(Subject::Machine(id)).cloned())
-                .map(|placement_id| {
-                    self.wire(
-                        RelationshipKind::Contains,
-                        ConnectionEndpoint::ActiveRunNode {
-                            run_id: QUEUE_ID.into(),
-                        },
-                        ConnectionTarget::Container { placement_id },
-                    )
-                });
-            self.view = View::Fleet;
-            self.preview = Some(Preview {
-                job,
-                machine,
-                connection,
-            });
+        } else if let Some(id) = self.selected_job().map(|job| job.id.clone()) {
+            self.preview_job(&id);
         }
         self.relight();
         cx.notify();
+    }
+
+    fn preview_job(&mut self, id: &str) {
+        let Some(job) = self.fleet.queue.iter().find(|job| job.id == id).cloned() else {
+            return;
+        };
+        let machine = best_place(&self.fleet.machines, &job).map(|machine| machine.id.clone());
+        let connection = machine
+            .clone()
+            .and_then(|id| self.placement_of(Subject::Machine(id)).cloned())
+            .map(|placement_id| {
+                self.wire(
+                    RelationshipKind::Contains,
+                    ConnectionEndpoint::ActiveRunNode {
+                        run_id: QUEUE_ID.into(),
+                    },
+                    ConnectionTarget::Container { placement_id },
+                )
+            });
+        self.view = View::Fleet;
+        self.preview = Some(Preview {
+            job,
+            machine,
+            connection,
+        });
     }
 
     fn clear_preview(&mut self) {
@@ -619,6 +804,9 @@ impl GraphCanvasHost for FleetHost {
     }
 
     fn select_placement(&mut self, placement_id: Option<PlacementId>, cx: &mut Context<Self>) {
+        if let Some(Subject::Run(run)) = placement_id.as_ref().and_then(|id| self.subject(id)) {
+            self.last_run = Some(run);
+        }
         self.selected = placement_id;
         cx.notify();
     }
@@ -634,8 +822,8 @@ impl GraphCanvasHost for FleetHost {
             Some(Subject::Run(id)) => self.open(View::Run(id), cx),
             Some(Subject::Queue) => self.toggle_preview(cx),
             None => {
-                if let Some(branch) = self.history().and_then(|h| h.groups.get(placement_id)) {
-                    self.open(View::Run(branch.checkouts[0].run.into()), cx);
+                if let Some(run) = self.branch(placement_id).and_then(|b| self.run_behind(&b)) {
+                    self.open(View::Run(run.into()), cx);
                 }
             }
         }
@@ -699,10 +887,7 @@ impl GraphCanvasHost for FleetHost {
         }
         let (width, height) = match self.subject(&placement.placement_id)? {
             Subject::Queue => (QUEUE_WIDTH, QUEUE_HEIGHT),
-            Subject::Machine(id) if self.fleet.machine(&id)?.is_online() => {
-                (MACHINE_WIDTH, MACHINE_HEIGHT)
-            }
-            Subject::Machine(_) => (MACHINE_WIDTH, OFFLINE_HEIGHT),
+            Subject::Machine(id) => (MACHINE_WIDTH, machine_height(self.fleet.machine(&id)?)),
             Subject::Run(_) => (RUN_WIDTH, RUN_HEIGHT),
         };
         Some(MeasuredNodeSize { width, height })
@@ -712,16 +897,12 @@ impl GraphCanvasHost for FleetHost {
         if self.in_history {
             return History::captions();
         }
-        let machines_x = ORIGIN + QUEUE_WIDTH + QUEUE_GAP;
-        [
-            ("Machines", machines_x),
-            ("Agent runs", machines_x + MACHINE_WIDTH + RUN_GAP),
-        ]
-        .map(|(text, x)| CanvasCaption {
-            text: text.into(),
-            position: CanvasPoint::new(x, ORIGIN - 24.0),
-        })
-        .into()
+        [("Machines", MACHINES_X), ("Agent runs", RUNS_X)]
+            .map(|(text, x)| CanvasCaption {
+                text: text.into(),
+                position: CanvasPoint::new(x, ORIGIN - 24.0),
+            })
+            .into()
     }
 
     fn move_placement(

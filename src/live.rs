@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::collect::{Agent, Host, Report};
+use crate::delta::{Saved, matched_thread};
 use crate::telemetry::{
     FRESH_FOR_S, Fleet, Job, Kind, Link, Machine, Memory, Origin, Reading, Run, RunState,
     seconds_of_day,
@@ -55,16 +56,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn parse(text: &str) -> Result<Self, String> {
-        Self::read(text, &[])
-    }
-
-    pub fn with_status(text: &str, saved: &str) -> Result<Self, String> {
-        let records = match serde_json::from_str(saved) {
-            Ok(Value::Array(records)) => records,
-            Ok(record @ Value::Object(_)) => vec![record],
-            _ => Vec::new(),
-        };
-        Self::read(text, &records)
+        Self::with_status(text, &Saved::default())
     }
 
     pub fn clear_links(&mut self) {
@@ -73,7 +65,8 @@ impl Snapshot {
         }
     }
 
-    fn read(text: &str, records: &[Value]) -> Result<Self, String> {
+    /// `saved` is only consulted for runs that name their conversation themselves.
+    pub fn with_status(text: &str, saved: &Saved) -> Result<Self, String> {
         let root: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
         let machines = list(&root, "machines")?
             .iter()
@@ -84,9 +77,7 @@ impl Snapshot {
             .iter()
             .map(|row| {
                 let mut live = parse_run(row)?;
-                if !records.is_empty() {
-                    live.run.delta = crate::delta::matched_thread(&row["delta"], rows, records);
-                }
+                live.run.delta = matched_thread(&row["delta"], rows, saved);
                 Ok::<_, String>(live)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -214,6 +205,7 @@ impl Snapshot {
                 .collect(),
             // Nothing reports a queue, so this one is an example and is labelled as one.
             queue: vec![Job {
+                id: "example".into(),
                 title: "Release build".into(),
                 memory: 8.0,
                 cores: 4,

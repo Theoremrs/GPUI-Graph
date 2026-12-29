@@ -287,6 +287,8 @@ impl Machine {
 /// Work waiting for a machine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
+    /// Unique in the queue, and the same while the job waits, whatever its title or place.
+    pub id: String,
     pub title: String,
     /// GB of memory it needs.
     pub memory: f32,

@@ -286,17 +286,17 @@ pub fn script() -> Vec<Beat> {
             still: Some("04-history.png"),
             hold: 4.0,
             check: |journey, window, cx| {
-                use crate::history::{BENCHMARKS, checkout};
+                use crate::history::BENCHMARKS;
                 let app = journey.app.read(cx);
                 let host = app.host().read(cx);
                 let history = host.history().expect("History selected");
                 let index = journey.placement(Subject::Run(INDEX_RUN.into()), cx);
                 assert_eq!(host.selected_placement_id(cx), Some(index.clone()));
                 assert_eq!(app.canvas().read(cx).focused_placement(window), Some(index));
-                let (group, entry) = checkout(INDEX_RUN).unwrap();
+                let (group, entry) = host.checkout(INDEX_RUN).unwrap();
                 assert_eq!(group.name, "search/index-v2");
                 assert!(entry.commit.is_some());
-                assert!(checkout(BENCHMARKS).unwrap().1.commit.is_none());
+                assert!(host.checkout(BENCHMARKS).unwrap().1.commit.is_none());
                 let target = history
                     .groups
                     .iter()

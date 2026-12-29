@@ -310,9 +310,8 @@ impl FleetHost {
         if self.fleet.origin != telemetry::Origin::Synthetic {
             return None;
         }
-        let (branch, entry) = crate::history::checkout(&run.id)?;
+        let (branch, entry) = self.checkout(&run.id)?;
         let palette = CanvasPalette::of(cx);
-        let related = branch.checkouts.iter().find(|other| other.run != run.id);
         let revision = entry
             .commit
             .map_or_else(|| "Commit unverified".to_owned(), |c| format!("Commit {c}"));
@@ -321,21 +320,37 @@ impl FleetHost {
                 .gap_1()
                 .child(section("Sample checkout", &palette))
                 .child(div().child(revision))
-                .when_some(related, |part, other| {
-                    let other_run = self.fleet.run(other.run).expect("sample checkout");
-                    part.child(
-                        div().child("Same branch · shared revision and dependency unverified"),
-                    )
-                    .child(
-                        Button::new("fleet-related")
-                            .small()
-                            .outline()
-                            .label(other_run.title.clone())
-                            .on_click(cx.listener(move |host, _, _, cx| {
-                                host.open(View::Run(other.run.into()), cx)
-                            })),
-                    )
-                }),
+                .children(
+                    branch
+                        .checkouts
+                        .iter()
+                        .filter(|other| other.run != run.id)
+                        .filter_map(|other| Some((other, self.fleet.run(other.run)?)))
+                        .map(|(other, other_run)| {
+                            // Sharing a branch says nothing about sharing a commit.
+                            let relation = match (entry.commit, other.commit) {
+                                (Some(a), Some(b)) if a == b => "Same branch, same commit".into(),
+                                (Some(_), Some(b)) => format!("Same branch, at {b} instead"),
+                                _ => "Same branch, shared commit unverified".to_owned(),
+                            };
+                            v_flex()
+                                .gap_1()
+                                .items_start()
+                                .child(div().child(relation))
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "fleet-related-{}",
+                                        other.run
+                                    )))
+                                    .small()
+                                    .outline()
+                                    .label(other_run.title.clone())
+                                    .on_click(cx.listener(move |host, _, _, cx| {
+                                        host.open(View::Run(other.run.into()), cx)
+                                    })),
+                                )
+                        }),
+                ),
         )
     }
 
@@ -431,7 +446,7 @@ impl FleetHost {
                     .gap(rems(0.625))
                     .child(section(
                         if run.delta.is_some() {
-                            "Session matched in saved Delta status"
+                            "Conversation in Delta"
                         } else if run.thread.is_empty() {
                             "No conversation linked"
                         } else {
@@ -440,13 +455,17 @@ impl FleetHost {
                         &palette,
                     ))
                     .when_some(run.delta.as_ref(), |part, thread| {
-                        let url = thread.url();
-                        part.child(
-                            Button::new("fleet-delta")
-                                .small()
-                                .outline()
-                                .label("Open conversation in Delta")
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                        part.child(small(thread.evidence(), &palette)).when_some(
+                            thread.url(),
+                            |part, url| {
+                                part.child(
+                                    Button::new("fleet-delta")
+                                        .small()
+                                        .outline()
+                                        .label("Open in Delta")
+                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                )
+                            },
                         )
                     })
                     .children(run.thread.iter().map(|turn| {
