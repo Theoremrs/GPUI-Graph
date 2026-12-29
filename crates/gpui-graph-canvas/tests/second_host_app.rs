@@ -1,4 +1,4 @@
-//! Independent second-host GPUI integration proof (`GWB-MM-T08`, `EXT-010`, `PKG-003`, `DEM-005`).
+//! Independent second-host GPUI integration proof.
 //!
 //! Mounts [`gpui_graph_canvas::GraphCanvasView`] inside a standalone GPUI host entity (`DeltaLabHost`)
 //! with ZERO dependency on `platinum-desktop`, `DesktopController`, `ComposerView`, `platinum-core`,
@@ -6,7 +6,7 @@
 //!
 //! Verifies:
 //! 1. Custom [`ObjectOwner`], [`CanvasStore`], and [`ExecutionOwner`] implementations attached via
-//!    [`WorkbenchOwner::with_stores`].
+//!    [`GraphOwner::with_stores`].
 //! 2. Consumer-registered [`OperationExecutor`], [`NodePresenter`], and [`EdgePresenter`].
 //! 3. Live [`DesignProfile`] switching (`compact_task` -> `spacious_editorial`) with measured
 //!    GPUI bounds feedback and inspectable [`ResolutionExplanation`].
@@ -20,16 +20,16 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use gpui_graph::{
+    CanvasId, CanvasPoint, CanvasStore, CanvasesState, ConnectionEndpoint, ConnectionTarget,
+    DependencyAvailability, ExecutionOwner, ExecutionPolicy, ExecutionRefusal, ExecutionsState,
+    GraphConnection, GraphError, GraphOwner, ObjectOwner, ObjectsState, OperationDescriptor,
+    OperationExecutor, OperationKindId, OperationRegistry, PlacementId, PlacementTarget, PortId,
+    PortSpec, RelationshipKind, TypedValue, ValueType,
+};
 use gpui_graph_canvas::{
     ActiveWorkSummary, EdgePresentationStyle, EdgePresenter, GraphCanvasHost, GraphCanvasView,
     NodePresentationContext, NodePresenter,
-};
-use gpui_graph_workbench::{
-    CanvasId, CanvasPoint, CanvasStore, CanvasesState, ConnectionEndpoint, ConnectionTarget,
-    DependencyAvailability, ExecutionOwner, ExecutionPolicy, ExecutionRefusal, ExecutionsState,
-    GraphConnection, ObjectOwner, ObjectsState, OperationDescriptor, OperationExecutor,
-    OperationKindId, OperationRegistry, PlacementId, PlacementTarget, PortId, PortSpec,
-    RelationshipKind, TypedValue, ValueType, WorkbenchError, WorkbenchOwner,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -57,10 +57,10 @@ struct AuditedLabObjectOwner {
 }
 
 impl ObjectOwner for AuditedLabObjectOwner {
-    fn load(&self) -> Result<ObjectsState, WorkbenchError> {
+    fn load(&self) -> Result<ObjectsState, GraphError> {
         Ok(self.state.lock().unwrap().clone())
     }
-    fn save(&self, candidate: &ObjectsState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &ObjectsState) -> Result<(), GraphError> {
         self.saves.fetch_add(1, Ordering::SeqCst);
         *self.state.lock().unwrap() = candidate.clone();
         Ok(())
@@ -74,10 +74,10 @@ struct AuditedLabCanvasStore {
 }
 
 impl CanvasStore for AuditedLabCanvasStore {
-    fn load(&self) -> Result<CanvasesState, WorkbenchError> {
+    fn load(&self) -> Result<CanvasesState, GraphError> {
         Ok(self.state.lock().unwrap().clone())
     }
-    fn save(&self, candidate: &CanvasesState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &CanvasesState) -> Result<(), GraphError> {
         self.saves.fetch_add(1, Ordering::SeqCst);
         *self.state.lock().unwrap() = candidate.clone();
         Ok(())
@@ -91,10 +91,10 @@ struct AuditedLabExecutionOwner {
 }
 
 impl ExecutionOwner for AuditedLabExecutionOwner {
-    fn load(&self) -> Result<ExecutionsState, WorkbenchError> {
+    fn load(&self) -> Result<ExecutionsState, GraphError> {
         Ok(self.state.lock().unwrap().clone())
     }
-    fn save(&self, candidate: &ExecutionsState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &ExecutionsState) -> Result<(), GraphError> {
         self.saves.fetch_add(1, Ordering::SeqCst);
         *self.state.lock().unwrap() = candidate.clone();
         Ok(())
@@ -190,7 +190,7 @@ impl NodePresenter for SpectrumNodePresenter {
         "delta.spectrum.node"
     }
 
-    fn matches(&self, target: &PlacementTarget, owner: &WorkbenchOwner) -> bool {
+    fn matches(&self, target: &PlacementTarget, owner: &GraphOwner) -> bool {
         match target {
             PlacementTarget::Object { object_id } => owner.object(object_id).is_some_and(|o| {
                 matches!(
@@ -269,7 +269,7 @@ impl EdgePresenter for SpectrumEdgePresenter {
     fn style(
         &self,
         connection: &GraphConnection,
-        owner: &WorkbenchOwner,
+        owner: &GraphOwner,
         cx: &App,
     ) -> Option<EdgePresentationStyle> {
         let is_spectrum = match &connection.from {
@@ -307,9 +307,9 @@ struct LabWorkerRun {
 }
 
 struct DeltaLabHost {
-    owner: WorkbenchOwner,
+    owner: GraphOwner,
     canvas_id: CanvasId,
-    filter_step_id: gpui_graph_workbench::StepId,
+    filter_step_id: gpui_graph::StepId,
     filter_placement_id: PlacementId,
     selected_placement: Option<PlacementId>,
     collapsed: bool,
@@ -348,7 +348,7 @@ impl DeltaLabHost {
 }
 
 impl GraphCanvasHost for DeltaLabHost {
-    fn owner<'a>(&'a self, _cx: &'a App) -> &'a WorkbenchOwner {
+    fn owner<'a>(&'a self, _cx: &'a App) -> &'a GraphOwner {
         &self.owner
     }
 
@@ -509,28 +509,28 @@ fn second_independent_gpui_host_mounts_canvas_custom_presenters_profiles_minimap
 
     struct ObjAdapter(Arc<AuditedLabObjectOwner>);
     impl ObjectOwner for ObjAdapter {
-        fn load(&self) -> Result<ObjectsState, WorkbenchError> {
+        fn load(&self) -> Result<ObjectsState, GraphError> {
             self.0.load()
         }
-        fn save(&self, c: &ObjectsState) -> Result<(), WorkbenchError> {
+        fn save(&self, c: &ObjectsState) -> Result<(), GraphError> {
             self.0.save(c)
         }
     }
     struct CanvasAdapter(Arc<AuditedLabCanvasStore>);
     impl CanvasStore for CanvasAdapter {
-        fn load(&self) -> Result<CanvasesState, WorkbenchError> {
+        fn load(&self) -> Result<CanvasesState, GraphError> {
             self.0.load()
         }
-        fn save(&self, c: &CanvasesState) -> Result<(), WorkbenchError> {
+        fn save(&self, c: &CanvasesState) -> Result<(), GraphError> {
             self.0.save(c)
         }
     }
     struct ExecAdapter(Arc<AuditedLabExecutionOwner>);
     impl ExecutionOwner for ExecAdapter {
-        fn load(&self) -> Result<ExecutionsState, WorkbenchError> {
+        fn load(&self) -> Result<ExecutionsState, GraphError> {
             self.0.load()
         }
-        fn save(&self, c: &ExecutionsState) -> Result<(), WorkbenchError> {
+        fn save(&self, c: &ExecutionsState) -> Result<(), GraphError> {
             self.0.save(c)
         }
     }
@@ -541,7 +541,7 @@ fn second_independent_gpui_host_mounts_canvas_custom_presenters_profiles_minimap
         threshold_db: Arc::clone(&threshold),
     }));
 
-    let mut owner = WorkbenchOwner::with_stores(
+    let mut owner = GraphOwner::with_stores(
         Box::new(ObjAdapter(Arc::clone(&obj_store))),
         Box::new(CanvasAdapter(Arc::clone(&canvas_store))),
         Box::new(ExecAdapter(Arc::clone(&exec_store))),

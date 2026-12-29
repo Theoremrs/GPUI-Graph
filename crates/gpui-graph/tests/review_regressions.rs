@@ -1,20 +1,18 @@
-//! Regression tests for every concrete core defect identified in the PR #32 review.
-//!
-//! Written TDD-first (`ub-mode`: reproduce the failure before fixing the root cause).
+//! Regression coverage for graph storage, identity and validation.
 
-use gpui_graph_workbench::{
+use gpui_graph::{
     CanvasPoint, ConnectionEndpoint, ConnectionTarget, CurrencyCode, DependencyAvailability,
-    MoneyAmount, OP_CURRENCY_EXCHANGE, OP_SUBTRACT_CURRENCY, OP_TOTAL_CURRENCY_LIST,
+    GraphOwner, MoneyAmount, OP_CURRENCY_EXCHANGE, OP_SUBTRACT_CURRENCY, OP_TOTAL_CURRENCY_LIST,
     OperationKindId, OperationRegistry, PortId, RelationshipKind, ResultFreshness, StepReadiness,
-    TypedValue, WorkbenchOwner, parse_numeric_list_to_cents, register_reference_host_operations,
+    TypedValue, parse_numeric_list_to_cents, register_reference_host_operations,
 };
 use tempfile::tempdir;
 
-fn make_owner(dir: &std::path::Path) -> WorkbenchOwner {
+fn make_owner(dir: &std::path::Path) -> GraphOwner {
     let mut reg = OperationRegistry::new();
     let mut deps = DependencyAvailability::new();
     register_reference_host_operations(&mut reg, &mut deps);
-    WorkbenchOwner::open(dir, reg, deps).expect("open workbench owner")
+    GraphOwner::open(dir, reg, deps).expect("open graph owner")
 }
 
 #[test]
@@ -155,7 +153,7 @@ fn regression_1b_completing_same_run_twice_is_idempotent_and_creates_one_result(
 #[test]
 fn regression_2_failed_save_never_leaks_into_memory_or_later_unrelated_saves() {
     let tmp = tempdir().expect("tempdir");
-    let owner_dir = tmp.path().join("workbench");
+    let owner_dir = tmp.path().join("graph");
     let mut owner = make_owner(&owner_dir);
     let canvas = owner.create_canvas("Write atomicity", None).unwrap();
 
@@ -197,7 +195,7 @@ fn regression_2_failed_save_never_leaks_into_memory_or_later_unrelated_saves() {
         .expect("unrelated save succeeds");
 
     // Read directly from disk: original object MUST still be 250 USD, NOT 270 USD!
-    let disk = WorkbenchOwner::read_disk_snapshot(&owner_dir).expect("read disk");
+    let disk = GraphOwner::read_disk_snapshot(&owner_dir).expect("read disk");
     assert_eq!(
         disk.objects
             .get(&obj_250.object_id)
@@ -470,10 +468,10 @@ fn regression_10_currency_conversion_rounding_never_overflows_on_large_valid_inp
 #[test]
 fn regression_7_multi_output_ports_resolve_distinct_values_and_custom_owner_traits_roll_back_cleanly()
  {
-    use gpui_graph_workbench::{
+    use gpui_graph::{
         CanvasStore, CanvasesState, ExecutionOwner, ExecutionPolicy, ExecutionRefusal,
-        ExecutionsState, MemoryExecutionStore, MemoryObjectStore, ObjectOwner, ObjectsState,
-        OperationDescriptor, OperationExecutor, PortSpec, ValueType, WorkbenchError,
+        ExecutionsState, GraphError, MemoryExecutionStore, MemoryObjectStore, ObjectOwner,
+        ObjectsState, OperationDescriptor, OperationExecutor, PortSpec, ValueType,
     };
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -565,13 +563,13 @@ fn regression_7_multi_output_ports_resolve_distinct_values_and_custom_owner_trai
     }
 
     impl CanvasStore for FaultyCanvasStore {
-        fn load(&self) -> Result<CanvasesState, WorkbenchError> {
+        fn load(&self) -> Result<CanvasesState, GraphError> {
             Ok(self.state.lock().unwrap().clone())
         }
 
-        fn save(&self, candidate: &CanvasesState) -> Result<(), WorkbenchError> {
+        fn save(&self, candidate: &CanvasesState) -> Result<(), GraphError> {
             if self.fail_saves.load(Ordering::SeqCst) {
-                return Err(WorkbenchError::Storage("canvas store offline".into()));
+                return Err(GraphError::Storage("canvas store offline".into()));
             }
             *self.state.lock().unwrap() = candidate.clone();
             Ok(())
@@ -582,20 +580,20 @@ fn regression_7_multi_output_ports_resolve_distinct_values_and_custom_owner_trai
     let obj_store = Arc::new(MemoryObjectStore::new());
     struct SharedObjStore(Arc<MemoryObjectStore>);
     impl ObjectOwner for SharedObjStore {
-        fn load(&self) -> Result<ObjectsState, WorkbenchError> {
+        fn load(&self) -> Result<ObjectsState, GraphError> {
             self.0.load()
         }
-        fn save(&self, candidate: &ObjectsState) -> Result<(), WorkbenchError> {
+        fn save(&self, candidate: &ObjectsState) -> Result<(), GraphError> {
             self.0.save(candidate)
         }
     }
 
     struct SharedExecStore(MemoryExecutionStore);
     impl ExecutionOwner for SharedExecStore {
-        fn load(&self) -> Result<ExecutionsState, WorkbenchError> {
+        fn load(&self) -> Result<ExecutionsState, GraphError> {
             self.0.load()
         }
-        fn save(&self, candidate: &ExecutionsState) -> Result<(), WorkbenchError> {
+        fn save(&self, candidate: &ExecutionsState) -> Result<(), GraphError> {
             self.0.save(candidate)
         }
     }
@@ -605,7 +603,7 @@ fn regression_7_multi_output_ports_resolve_distinct_values_and_custom_owner_trai
     register_reference_host_operations(&mut reg, &mut deps);
     reg.register(Arc::new(SplitSubtotalAndTaxOp));
 
-    let mut owner = WorkbenchOwner::with_stores(
+    let mut owner = GraphOwner::with_stores(
         Box::new(SharedObjStore(Arc::clone(&obj_store))),
         Box::new(FaultyCanvasStore {
             state: Mutex::new(CanvasesState::default()),

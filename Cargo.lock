@@ -2035,8 +2035,8 @@ dependencies = [
 name = "fleet"
 version = "1.0.0"
 dependencies = [
+ "gpui-graph",
  "gpui-graph-canvas",
- "gpui-graph-workbench",
  "gpui-kit",
  "serde_json",
  "tempfile",
@@ -3022,17 +3022,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui-graph-canvas"
-version = "1.0.0"
-dependencies = [
- "gpui-graph-workbench",
- "gpui-kit",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "gpui-graph-workbench"
+name = "gpui-graph"
 version = "1.0.0"
 dependencies = [
  "serde",
@@ -3041,6 +3031,16 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "gpui-graph-canvas"
+version = "1.0.0"
+dependencies = [
+ "gpui-graph",
+ "gpui-kit",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

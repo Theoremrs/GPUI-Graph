@@ -1,5 +1,5 @@
 //! Data-oriented records for canvases, placements, canonical objects, steps,
-//! typed connections, execution runs, saved results, and readiness/freshness (`DOD-001..007`).
+//! typed connections, execution runs, saved results, and readiness/freshness.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +11,7 @@ use crate::ids::{
 };
 use crate::types::{RelationshipKind, TypedValue};
 
-/// Explicit bounded capacity limits (`DOD-007`).
+/// Explicit bounded capacity limits.
 pub const MAX_CANVASES: usize = 256;
 pub const MAX_PLACEMENTS_PER_CANVAS: usize = 2048;
 pub const MAX_CONNECTIONS_PER_CANVAS: usize = 4096;
@@ -30,17 +30,17 @@ impl CanvasPoint {
     }
 }
 
-/// Active workbench context preserving Plan / Operate / History semantics (`GWB-MM-007`).
+/// Active graph context preserving Plan / Operate / History semantics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WorkbenchContextMode {
+pub enum CanvasMode {
     #[default]
     Plan,
     Operate,
     History,
 }
 
-impl WorkbenchContextMode {
+impl CanvasMode {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Plan => "Plan",
@@ -136,7 +136,7 @@ pub enum ConnectionTarget {
     Container { placement_id: PlacementId },
 }
 
-/// Named, typed relationship between two items on a canvas (`GWB-MM-003`).
+/// Named, typed relationship between two items on a canvas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphConnection {
     pub connection_id: ConnectionId,
@@ -158,7 +158,7 @@ pub struct CanvasRecord {
     #[serde(default)]
     pub connections: Vec<GraphConnection>,
     #[serde(default)]
-    pub context_mode: WorkbenchContextMode,
+    pub context_mode: CanvasMode,
     pub revision: Revision,
     pub created_seq: u64,
     pub updated_seq: u64,
@@ -176,7 +176,7 @@ pub struct InputBasisSnapshot {
     pub value_summary: String,
 }
 
-/// Canonical saved output produced by an admitted execution (`GWB-MM-006`).
+/// Canonical saved output produced by an admitted execution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResultRecord {
     pub result_id: ResultId,
@@ -267,7 +267,7 @@ pub struct ExecutionRecord {
     pub dispatch_seq: u64,
 }
 
-/// Local explanation and recovery guidance when a connection is rejected (`GWB-MM-T02`).
+/// Local explanation and recovery guidance when a connection is rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[error("{reason}")]
 pub struct ConnectionRefusal {
@@ -280,7 +280,7 @@ pub struct ConnectionRefusal {
     pub remedy: String,
 }
 
-/// One actionable blocking condition on an operation step (`GWB-MM-005`).
+/// One actionable blocking condition on an operation step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadinessBlocker {
     pub code: String,
@@ -290,7 +290,7 @@ pub struct ReadinessBlocker {
     pub missing_dependency: Option<DependencyId>,
 }
 
-/// Pre-execution readiness summary shown beside a step's scoped action (`GWB-MM-004/005`).
+/// Pre-execution readiness summary shown beside a step's scoped action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "readiness", rename_all = "snake_case")]
 pub enum StepReadiness {
@@ -311,7 +311,7 @@ pub enum StepReadiness {
     },
 }
 
-/// Independent owner readback snapshot for verification and persistence checks (`GWB-MM-T01/T05`).
+/// Independent owner readback snapshot for verification and persistence checks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OwnerReadbackSnapshot {
     pub dispatch_count: u64,

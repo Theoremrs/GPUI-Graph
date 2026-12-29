@@ -4,15 +4,15 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
+use gpui_graph::{
+    CanvasId, CanvasPlacement, CanvasPoint, ConnectionEndpoint, ConnectionId, ConnectionTarget,
+    DependencyAvailability, GraphConnection, GraphOwner, MeasuredNodeSize, OperationRegistry,
+    PlacementId, PlacementTarget, RelationshipKind,
+};
 use gpui_graph_canvas::{
     CanvasCaption, CanvasPalette, EdgeDecoration, EdgeEmphasis, EdgeLabelPolicy,
     EdgePresentationStyle, EdgePresenter, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs,
     NodeTone,
-};
-use gpui_graph_workbench::{
-    CanvasId, CanvasPlacement, CanvasPoint, ConnectionEndpoint, ConnectionId, ConnectionTarget,
-    DependencyAvailability, GraphConnection, MeasuredNodeSize, OperationRegistry, PlacementId,
-    PlacementTarget, RelationshipKind, WorkbenchOwner,
 };
 use gpui_kit::{AnyElement, App, Context, Hsla, Window};
 
@@ -69,7 +69,7 @@ type Lights = Arc<RwLock<BTreeMap<ConnectionId, Light>>>;
 
 pub struct FleetHost {
     pub fleet: Fleet,
-    owner: WorkbenchOwner,
+    owner: GraphOwner,
     canvas_id: CanvasId,
     subjects: BTreeMap<PlacementId, Subject>,
     selected: Option<PlacementId>,
@@ -81,7 +81,7 @@ pub struct FleetHost {
 impl FleetHost {
     pub fn new(fleet: Fleet) -> Self {
         let mut owner =
-            WorkbenchOwner::new_in_memory(OperationRegistry::new(), DependencyAvailability::new());
+            GraphOwner::new_in_memory(OperationRegistry::new(), DependencyAvailability::new());
         let canvas_id = owner
             .create_canvas("Fleet", None)
             .expect("an empty owner has room for a canvas")
@@ -393,7 +393,7 @@ impl FleetHost {
 }
 
 impl GraphCanvasHost for FleetHost {
-    fn owner<'a>(&'a self, _: &'a App) -> &'a WorkbenchOwner {
+    fn owner<'a>(&'a self, _: &'a App) -> &'a GraphOwner {
         &self.owner
     }
 
@@ -550,7 +550,7 @@ impl EdgePresenter for FleetWires {
     fn style(
         &self,
         connection: &GraphConnection,
-        _: &WorkbenchOwner,
+        _: &GraphOwner,
         cx: &App,
     ) -> Option<EdgePresentationStyle> {
         let palette = CanvasPalette::of(cx);
@@ -570,12 +570,7 @@ impl EdgePresenter for FleetWires {
         })
     }
 
-    fn decoration(
-        &self,
-        connection: &GraphConnection,
-        _: &WorkbenchOwner,
-        _: &App,
-    ) -> EdgeDecoration {
+    fn decoration(&self, connection: &GraphConnection, _: &GraphOwner, _: &App) -> EdgeDecoration {
         let light = self.light(connection).unwrap_or_default();
         EdgeDecoration {
             emphasis: match light {

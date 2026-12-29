@@ -30,8 +30,8 @@ mod telemetry;
 
 use app::{FleetApp, bind_keys};
 use fixture::{BUILD, INDEX_RUN, LAPTOP, MINI, RIG, RUNNER, fleet};
+use gpui_graph::{CanvasPoint, ViewportTransform};
 use gpui_graph_canvas::GraphCanvasHost as _;
-use gpui_graph_workbench::{CanvasPoint, ViewportTransform};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, TestAppContext, Window, WindowBounds,

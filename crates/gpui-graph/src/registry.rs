@@ -1,4 +1,4 @@
-//! Extensible operation descriptors, execution policy contracts, and registry (`GWB-MM-T08`).
+//! Extensible operation descriptors, execution policy contracts, and registry.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -18,7 +18,7 @@ pub struct PortSpec {
     pub relationship: RelationshipKind,
 }
 
-/// Advertised dependency required by an operation before it can execute (`GWB-MM-T02`).
+/// Advertised dependency required by an operation before it can execute.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DependencySpec {
     pub dependency_id: DependencyId,
@@ -40,7 +40,7 @@ pub enum ExecutionPolicy {
         provider_label: String,
         requires_credentials: bool,
     },
-    /// Truthfully unsupported in the current host/consumer environment (`GWB-MM-T08`).
+    /// Truthfully unsupported in the current host/consumer environment.
     Unsupported { reason: String, remedy: String },
 }
 
@@ -120,7 +120,7 @@ impl ExecutionRefusal {
     }
 }
 
-/// Extension trait implemented by host-provided and consumer-owned operations (`GWB-MM-T08`).
+/// Extension trait implemented by host-provided and consumer-owned operations.
 pub trait OperationExecutor: Send + Sync {
     fn descriptor(&self) -> OperationDescriptor;
 
@@ -159,7 +159,7 @@ pub trait OperationExecutor: Send + Sync {
     }
 }
 
-/// Availability state of advertised runtime dependencies (for `GWB-MM-T02` remove/restore checks).
+/// Availability state of advertised runtime dependencies.
 #[derive(Debug, Clone, Default)]
 pub struct DependencyAvailability {
     available: BTreeSet<DependencyId>,

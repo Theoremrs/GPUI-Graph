@@ -1,7 +1,7 @@
 //! Public storage and owner extension seams (`ObjectOwner`, `CanvasStore`, `ExecutionOwner`)
 //! plus atomic per-file (`File*Store`) and in-memory (`Memory*Store`) implementations.
 //!
-//! Each individual store commits a complete candidate snapshot before [`crate::WorkbenchOwner`]
+//! Each individual store commits a complete candidate snapshot before [`crate::GraphOwner`]
 //! updates its authoritative in-memory state, guaranteeing that a failed write never leaks into
 //! memory or silently becomes durable during a later unrelated save.
 
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{CanvasId, ObjectId, ResultId, RunId, StepId};
 use crate::model::{CanvasRecord, ExecutionRecord, MaterialObject, ResultRecord, StepDefinition};
-use crate::owner::WorkbenchError;
+use crate::owner::GraphError;
 
 /// Canonical material-object collection snapshot persisted by an [`ObjectOwner`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,22 +79,22 @@ impl Default for ExecutionsState {
     }
 }
 
-/// Pluggable persistence seam for canonical material objects (`GWB-FND-003`, `EXT-010`).
+/// Pluggable persistence seam for canonical material objects.
 pub trait ObjectOwner: Send + Sync {
-    fn load(&self) -> Result<ObjectsState, WorkbenchError>;
-    fn save(&self, candidate: &ObjectsState) -> Result<(), WorkbenchError>;
+    fn load(&self) -> Result<ObjectsState, GraphError>;
+    fn save(&self, candidate: &ObjectsState) -> Result<(), GraphError>;
 }
 
 /// Pluggable persistence seam for saved canvases, placements, and authored steps.
 pub trait CanvasStore: Send + Sync {
-    fn load(&self) -> Result<CanvasesState, WorkbenchError>;
-    fn save(&self, candidate: &CanvasesState) -> Result<(), WorkbenchError>;
+    fn load(&self) -> Result<CanvasesState, GraphError>;
+    fn save(&self, candidate: &CanvasesState) -> Result<(), GraphError>;
 }
 
 /// Pluggable persistence seam for execution runs and canonical saved results.
 pub trait ExecutionOwner: Send + Sync {
-    fn load(&self) -> Result<ExecutionsState, WorkbenchError>;
-    fn save(&self, candidate: &ExecutionsState) -> Result<(), WorkbenchError>;
+    fn load(&self) -> Result<ExecutionsState, GraphError>;
+    fn save(&self, candidate: &ExecutionsState) -> Result<(), GraphError>;
 }
 
 /// In-memory [`ObjectOwner`] suitable for ephemeral hosts and tests.
@@ -110,18 +110,18 @@ impl MemoryObjectStore {
 }
 
 impl ObjectOwner for MemoryObjectStore {
-    fn load(&self) -> Result<ObjectsState, WorkbenchError> {
+    fn load(&self) -> Result<ObjectsState, GraphError> {
         self.inner
             .lock()
             .map(|g| g.clone())
-            .map_err(|_| WorkbenchError::Storage("object store lock poisoned".to_string()))
+            .map_err(|_| GraphError::Storage("object store lock poisoned".to_string()))
     }
 
-    fn save(&self, candidate: &ObjectsState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &ObjectsState) -> Result<(), GraphError> {
         let mut g = self
             .inner
             .lock()
-            .map_err(|_| WorkbenchError::Storage("object store lock poisoned".to_string()))?;
+            .map_err(|_| GraphError::Storage("object store lock poisoned".to_string()))?;
         *g = candidate.clone();
         Ok(())
     }
@@ -140,18 +140,18 @@ impl MemoryCanvasStore {
 }
 
 impl CanvasStore for MemoryCanvasStore {
-    fn load(&self) -> Result<CanvasesState, WorkbenchError> {
+    fn load(&self) -> Result<CanvasesState, GraphError> {
         self.inner
             .lock()
             .map(|g| g.clone())
-            .map_err(|_| WorkbenchError::Storage("canvas store lock poisoned".to_string()))
+            .map_err(|_| GraphError::Storage("canvas store lock poisoned".to_string()))
     }
 
-    fn save(&self, candidate: &CanvasesState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &CanvasesState) -> Result<(), GraphError> {
         let mut g = self
             .inner
             .lock()
-            .map_err(|_| WorkbenchError::Storage("canvas store lock poisoned".to_string()))?;
+            .map_err(|_| GraphError::Storage("canvas store lock poisoned".to_string()))?;
         *g = candidate.clone();
         Ok(())
     }
@@ -170,18 +170,18 @@ impl MemoryExecutionStore {
 }
 
 impl ExecutionOwner for MemoryExecutionStore {
-    fn load(&self) -> Result<ExecutionsState, WorkbenchError> {
+    fn load(&self) -> Result<ExecutionsState, GraphError> {
         self.inner
             .lock()
             .map(|g| g.clone())
-            .map_err(|_| WorkbenchError::Storage("execution store lock poisoned".to_string()))
+            .map_err(|_| GraphError::Storage("execution store lock poisoned".to_string()))
     }
 
-    fn save(&self, candidate: &ExecutionsState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &ExecutionsState) -> Result<(), GraphError> {
         let mut g = self
             .inner
             .lock()
-            .map_err(|_| WorkbenchError::Storage("execution store lock poisoned".to_string()))?;
+            .map_err(|_| GraphError::Storage("execution store lock poisoned".to_string()))?;
         *g = candidate.clone();
         Ok(())
     }
@@ -206,11 +206,11 @@ impl FileObjectStore {
 }
 
 impl ObjectOwner for FileObjectStore {
-    fn load(&self) -> Result<ObjectsState, WorkbenchError> {
+    fn load(&self) -> Result<ObjectsState, GraphError> {
         read_json_or_default(&self.path)
     }
 
-    fn save(&self, candidate: &ObjectsState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &ObjectsState) -> Result<(), GraphError> {
         write_json_atomic(&self.path, candidate)
     }
 }
@@ -234,11 +234,11 @@ impl FileCanvasStore {
 }
 
 impl CanvasStore for FileCanvasStore {
-    fn load(&self) -> Result<CanvasesState, WorkbenchError> {
+    fn load(&self) -> Result<CanvasesState, GraphError> {
         read_json_or_default(&self.path)
     }
 
-    fn save(&self, candidate: &CanvasesState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &CanvasesState) -> Result<(), GraphError> {
         write_json_atomic(&self.path, candidate)
     }
 }
@@ -262,42 +262,37 @@ impl FileExecutionStore {
 }
 
 impl ExecutionOwner for FileExecutionStore {
-    fn load(&self) -> Result<ExecutionsState, WorkbenchError> {
+    fn load(&self) -> Result<ExecutionsState, GraphError> {
         read_json_or_default(&self.path)
     }
 
-    fn save(&self, candidate: &ExecutionsState) -> Result<(), WorkbenchError> {
+    fn save(&self, candidate: &ExecutionsState) -> Result<(), GraphError> {
         write_json_atomic(&self.path, candidate)
     }
 }
 
 pub(crate) fn read_json_or_default<T: Default + for<'de> Deserialize<'de>>(
     path: &Path,
-) -> Result<T, WorkbenchError> {
+) -> Result<T, GraphError> {
     if !path.exists() {
         return Ok(T::default());
     }
-    let bytes = fs::read(path).map_err(|e| WorkbenchError::Storage(e.to_string()))?;
-    serde_json::from_slice(&bytes).map_err(|e| WorkbenchError::Storage(e.to_string()))
+    let bytes = fs::read(path).map_err(|e| GraphError::Storage(e.to_string()))?;
+    serde_json::from_slice(&bytes).map_err(|e| GraphError::Storage(e.to_string()))
 }
 
-pub(crate) fn write_json_atomic<T: Serialize>(
-    path: &Path,
-    value: &T,
-) -> Result<(), WorkbenchError> {
+pub(crate) fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), GraphError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| WorkbenchError::Storage(e.to_string()))?;
+        fs::create_dir_all(parent).map_err(|e| GraphError::Storage(e.to_string()))?;
     }
-    let bytes =
-        serde_json::to_vec_pretty(value).map_err(|e| WorkbenchError::Storage(e.to_string()))?;
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| GraphError::Storage(e.to_string()))?;
     let tmp = path.with_extension("json.tmp");
     {
-        let mut file =
-            fs::File::create(&tmp).map_err(|e| WorkbenchError::Storage(e.to_string()))?;
+        let mut file = fs::File::create(&tmp).map_err(|e| GraphError::Storage(e.to_string()))?;
         file.write_all(&bytes)
-            .map_err(|e| WorkbenchError::Storage(e.to_string()))?;
+            .map_err(|e| GraphError::Storage(e.to_string()))?;
         file.sync_all()
-            .map_err(|e| WorkbenchError::Storage(e.to_string()))?;
+            .map_err(|e| GraphError::Storage(e.to_string()))?;
     }
-    fs::rename(&tmp, path).map_err(|e| WorkbenchError::Storage(e.to_string()))
+    fs::rename(&tmp, path).map_err(|e| GraphError::Storage(e.to_string()))
 }

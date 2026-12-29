@@ -1,9 +1,9 @@
 //! The three kinds of card in the fleet: the queue, a machine, and an agent's run.
 
+use gpui_graph::PortKey;
 use gpui_graph_canvas::{
     CanvasPalette, HostNodeRenderArgs, NodeHandle, NodeSheet, NodeTone, SheetHeader, socket,
 };
-use gpui_graph_workbench::PortKey;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

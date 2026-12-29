@@ -237,7 +237,7 @@ pub fn parse_numeric_list_to_cents(raw: &str) -> Result<Vec<i64>, ValueParseErro
 
 /// Declared data type for ports and material objects.
 ///
-/// Extensible via [`ValueType::Custom`] so independent consumers (`GWB-MM-T08`) can define
+/// Extensible via [`ValueType::Custom`] so independent consumers can define
 /// domain-specific typed ports without modifying core.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "type_kind", rename_all = "snake_case")]
@@ -248,7 +248,7 @@ pub enum ValueType {
     CurrencyScalar,
     /// Text note or document (explicitly incompatible with numeric calculation inputs).
     TextDocument,
-    /// Consumer-defined domain type (`GWB-MM-T08`, `EXT-010`).
+    /// Consumer-defined domain type.
     Custom { type_id: String, label: String },
 }
 
@@ -346,8 +346,7 @@ impl TypedValue {
     }
 }
 
-/// Explicit relationship semantics distinguishing data flow, ordering, assignment, and grouping
-/// (`GWB-MM-003`, Amendment §2). Position alone never creates any of these.
+/// Explicit relationship semantics distinguishing data flow, ordering, assignment, and grouping. Position alone never creates any of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RelationshipKind {

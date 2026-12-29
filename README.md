@@ -1,10 +1,14 @@
-# Fleet
+# GPUI Graph
 
-**Which coding agent is using the build server’s memory, and where can the next job run?**
+Build a native graph in Rust with [gpui-graph](crates/gpui-graph) and [gpui-graph-canvas](crates/gpui-graph-canvas). The model handles typed relationships and persistence. The canvas handles camera movement, selection, measured ports and wire routing. Your app supplies the cards and decides what a connection means.
 
-Fleet is a native macOS app written in Rust with GPUI Fast. Follow a connection from a machine to an agent run, inspect what it’s doing, then compare available memory, disk space and idle cores across machines.
+## Fleet, the sample app
 
-[Download the 21-second walkthrough](https://raw.githubusercontent.com/Theoremrs/Fleet/main/docs/Fleet-Walkthrough.mp4) · [View the still](docs/placement.png) · [Connect your machines](docs/live-data.md)
+**Which run is using the build server’s memory, and where could the next job fit?**
+
+Fleet runs on macOS with GPUI Fast. Follow a connection from a machine to an agent run, inspect what it’s doing, then compare available memory, disk space and idle cores across machines. The [recorder](src/film.rs) and [regression tests](tests/fleet.rs) drive the same [pointer and keyboard journey](src/story.rs) through the app.
+
+[Download the 21-second walkthrough](https://raw.githubusercontent.com/Theoremrs/GPUI-Graph/main/docs/Fleet-Walkthrough.mp4) · [View the still](docs/placement.png) · [Connect your machines](docs/live-data.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/placement.png">
@@ -16,8 +20,8 @@ Fleet is a native macOS app written in Rust with GPUI Fast. Follow a connection 
 On macOS with Xcode Command Line Tools and rustup installed, run the following commands. The repository pins Rust 1.100.0. The sample runs offline after the first build.
 
 ```sh
-git clone https://github.com/Theoremrs/Fleet.git
-cd Fleet
+git clone https://github.com/Theoremrs/GPUI-Graph.git
+cd GPUI-Graph
 cargo run --locked
 ```
 
@@ -25,7 +29,7 @@ cargo run --locked
 2. Click **Rebuild search index** under **Memory by run**. The agent is holding two versions of the index for comparison, using 38.4 GB.
 3. Press **Esc** twice to return to the same spot on the canvas. Press **⌘P** to preview the tests on the Mac mini. It would have 15.8 GB left.
 
-The five machines and conversation in the walkthrough are [sample data](src/fixture.rs). Live mode reads local or remote process information. It does not ingest conversations. Previewing a placement never starts a job.
+The five machines and conversation in the walkthrough are [sample data](src/fixture.rs). Live mode is opt-in. It reads a JSON snapshot or probes the machines you specify. It never reads conversation transcripts. The live queue is an example. A preview checks capacity only, prefers the largest remaining fraction of memory and never dispatches a job.
 
 ## How it works
 
@@ -44,9 +48,9 @@ cargo run --locked -- --verify
 cargo run --locked -- --verify --compact
 ```
 
-The [walkthrough](src/story.rs) drives the real controls with pointer and keyboard events. The tests and [recorder](src/film.rs) use the same sequence. They check the evidence behind the captions, the placement decision and whether each connection meets its card.
+These checks exercise the real controls at two window sizes and verify the evidence behind the captions, the placement decision and whether each connection meets its card.
 
-For a smaller window, use `cargo run --locked -- --compact`. For a light appearance, add `--theme light` after the argument separator. The app uses IBM Plex Sans when available. Capturing stills requires that font, and video recording also requires FFmpeg.
+For a smaller window, use `cargo run --locked -- --compact`. For a light appearance, add `--theme light` after the argument separator. The local machine probe test is opt-in and skipped by default. The app uses IBM Plex Sans when available. Capturing stills requires that font, and video recording also requires FFmpeg.
 
 ```sh
 cargo run --locked -- --stills captures

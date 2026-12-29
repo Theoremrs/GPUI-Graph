@@ -4,7 +4,7 @@
 //! recorded its ports, so it routes all wires from final geometry and places their labels. The
 //! painting layer sits below the nodes and draws the routes that prepaint produced.
 
-use gpui_graph_workbench::{
+use gpui_graph::{
     CanvasPoint, CanvasRect, ConnectionId, EdgeRouting, PortRef, PortSide, RelationshipKind,
     RoutingMetrics, WireEnd, WireRoute, WireSegment, assign_trunks, free_width_at, place_label,
     route_wire,
@@ -527,10 +527,6 @@ fn paint_arrow(tip: CanvasPoint, approach: f32, length: f32, color: Hsla, window
     }
 }
 
-pub(crate) fn record_node(
-    frame: &SharedFrame,
-    id: gpui_graph_workbench::PlacementId,
-    b: Bounds<Pixels>,
-) {
+pub(crate) fn record_node(frame: &SharedFrame, id: gpui_graph::PlacementId, b: Bounds<Pixels>) {
     frame.borrow_mut().nodes.insert(id, canvas_rect(b));
 }

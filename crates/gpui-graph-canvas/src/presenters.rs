@@ -1,12 +1,12 @@
 //! Public consumer node and edge presentation contracts (`NodePresenter`, `EdgePresenter`)
-//! and standalone default GPUI renderers (`EXT-010`, `PKG-003`, `GWB-MM-T08`).
+//! and standalone default GPUI renderers.
 
 use std::sync::Arc;
 
-use gpui_graph_workbench::{
-    CanvasPlacement, CanvasRecord, GraphConnection, MeasuredNodeSize, PlacementTarget, PortKey,
-    RelationshipKind, ResolvedCanvasLayout, ResultFreshness, SemanticDetailLevel, StepReadiness,
-    WorkbenchOwner,
+use gpui_graph::{
+    CanvasPlacement, CanvasRecord, GraphConnection, GraphOwner, MeasuredNodeSize, PlacementTarget,
+    PortKey, RelationshipKind, ResolvedCanvasLayout, ResultFreshness, SemanticDetailLevel,
+    StepReadiness,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme as _;
@@ -24,7 +24,7 @@ use crate::wires::EdgeDecoration;
 pub struct NodePresentationContext<'a> {
     pub canvas: &'a CanvasRecord,
     pub placement: &'a CanvasPlacement,
-    pub owner: &'a WorkbenchOwner,
+    pub owner: &'a GraphOwner,
     pub layout: &'a ResolvedCanvasLayout,
     pub detail_level: SemanticDetailLevel,
     pub is_selected: bool,
@@ -40,7 +40,7 @@ pub struct NodePresentationContext<'a> {
 pub trait NodePresenter: Send + Sync {
     fn id(&self) -> &str;
 
-    fn matches(&self, target: &PlacementTarget, owner: &WorkbenchOwner) -> bool;
+    fn matches(&self, target: &PlacementTarget, owner: &GraphOwner) -> bool;
 
     fn render(&self, ctx: &NodePresentationContext<'_>, window: &Window, cx: &App) -> AnyElement;
 
@@ -48,7 +48,7 @@ pub trait NodePresenter: Send + Sync {
     fn size_hint(
         &self,
         _target: &PlacementTarget,
-        _owner: &WorkbenchOwner,
+        _owner: &GraphOwner,
     ) -> Option<MeasuredNodeSize> {
         None
     }
@@ -82,7 +82,7 @@ impl NodePresenterRegistry {
     pub fn find_matching(
         &self,
         target: &PlacementTarget,
-        owner: &WorkbenchOwner,
+        owner: &GraphOwner,
     ) -> Option<&Arc<dyn NodePresenter>> {
         self.presenters
             .iter()
@@ -109,7 +109,7 @@ pub trait EdgePresenter: Send + Sync {
     fn style(
         &self,
         connection: &GraphConnection,
-        owner: &WorkbenchOwner,
+        owner: &GraphOwner,
         cx: &App,
     ) -> Option<EdgePresentationStyle>;
 
@@ -117,7 +117,7 @@ pub trait EdgePresenter: Send + Sync {
     fn decoration(
         &self,
         connection: &GraphConnection,
-        _owner: &WorkbenchOwner,
+        _owner: &GraphOwner,
         _cx: &App,
     ) -> EdgeDecoration {
         default_edge_decoration(connection)
@@ -143,7 +143,7 @@ impl EdgePresenterRegistry {
     pub fn resolve_style(
         &self,
         connection: &GraphConnection,
-        owner: &WorkbenchOwner,
+        owner: &GraphOwner,
         cx: &App,
     ) -> EdgePresentationStyle {
         self.resolve(connection, owner, cx).0
@@ -153,7 +153,7 @@ impl EdgePresenterRegistry {
     pub fn resolve(
         &self,
         connection: &GraphConnection,
-        owner: &WorkbenchOwner,
+        owner: &GraphOwner,
         cx: &App,
     ) -> (EdgePresentationStyle, EdgeDecoration) {
         self.presenters

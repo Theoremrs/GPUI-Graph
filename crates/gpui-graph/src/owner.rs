@@ -1,5 +1,5 @@
-//! Durable, separated authoritative owners for Graph Workbench objects, saved canvases,
-//! and execution/result lineage (`DOD-002`, `DOD-003`, `GWB-FND-003`, `GWB-PGM-005..007`).
+//! Durable, separated authoritative owners for graph objects, saved canvases,
+//! and execution/result lineage.
 //!
 //! Persistence contract:
 //! - Delegates to pluggable [`ObjectOwner`], [`CanvasStore`], and [`ExecutionOwner`] backends.
@@ -20,11 +20,11 @@ use crate::ids::{
     Revision, RunId, SpaceId, StepId,
 };
 use crate::model::{
-    CanvasPlacement, CanvasPoint, CanvasRecord, ConnectionEndpoint, ConnectionRefusal,
+    CanvasMode, CanvasPlacement, CanvasPoint, CanvasRecord, ConnectionEndpoint, ConnectionRefusal,
     ConnectionTarget, ExecutionRecord, ExecutionRunStatus, GraphConnection, MAX_CANVASES,
     MAX_CONNECTIONS_PER_CANVAS, MAX_EXECUTION_HISTORY, MAX_PLACEMENTS_PER_CANVAS, MaterialObject,
     OwnerReadbackSnapshot, PlacementTarget, ResultFreshness, ResultRecord, StepDefinition,
-    StepReadiness, WorkbenchContextMode,
+    StepReadiness,
 };
 use crate::registry::{
     DependencyAvailability, ExecutionRefusal, OperationDescriptor, OperationRegistry,
@@ -40,9 +40,9 @@ use crate::validation::{
     validate_connection,
 };
 
-/// Errors produced by [`WorkbenchOwner`] operations.
+/// Errors produced by [`GraphOwner`] operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum WorkbenchError {
+pub enum GraphError {
     #[error("storage error: {0}")]
     Storage(String),
     #[error("capacity limit reached: {0}")]
@@ -69,9 +69,9 @@ pub enum WorkbenchError {
     InvalidTitle(String),
 }
 
-/// Authoritative Graph Workbench owner coordinating objects, canvases, and executions
+/// Authoritative graph owner coordinating objects, canvases, and executions
 /// through pluggable [`ObjectOwner`], [`CanvasStore`], and [`ExecutionOwner`] backends.
-pub struct WorkbenchOwner {
+pub struct GraphOwner {
     object_store: Box<dyn ObjectOwner>,
     canvas_store: Box<dyn CanvasStore>,
     execution_store: Box<dyn ExecutionOwner>,
@@ -84,7 +84,7 @@ pub struct WorkbenchOwner {
     fail_next_write: Option<String>,
 }
 
-impl WorkbenchOwner {
+impl GraphOwner {
     /// Create an empty in-memory owner with the supplied operation registry and dependency state.
     pub fn new_in_memory(
         registry: OperationRegistry,
@@ -103,8 +103,8 @@ impl WorkbenchOwner {
         }
     }
 
-    /// Construct a [`WorkbenchOwner`] backed by consumer-supplied [`ObjectOwner`],
-    /// [`CanvasStore`], and [`ExecutionOwner`] implementations (`EXT-010`, `GWB-MM-T08`).
+    /// Construct a [`GraphOwner`] backed by consumer-supplied [`ObjectOwner`],
+    /// [`CanvasStore`], and [`ExecutionOwner`] implementations.
     ///
     /// Attaching existing stores is strictly read-only and never dispatches runs.
     pub fn with_stores(
@@ -113,7 +113,7 @@ impl WorkbenchOwner {
         execution_store: Box<dyn ExecutionOwner>,
         registry: OperationRegistry,
         dependencies: DependencyAvailability,
-    ) -> Result<Self, WorkbenchError> {
+    ) -> Result<Self, GraphError> {
         let objects = object_store.load()?;
         let canvases = canvas_store.load()?;
         let executions = execution_store.load()?;
@@ -137,9 +137,9 @@ impl WorkbenchOwner {
         storage_dir: impl AsRef<Path>,
         registry: OperationRegistry,
         dependencies: DependencyAvailability,
-    ) -> Result<Self, WorkbenchError> {
+    ) -> Result<Self, GraphError> {
         let dir = storage_dir.as_ref();
-        fs::create_dir_all(dir).map_err(|e| WorkbenchError::Storage(e.to_string()))?;
+        fs::create_dir_all(dir).map_err(|e| GraphError::Storage(e.to_string()))?;
         Self::with_stores(
             Box::new(FileObjectStore::new(dir)),
             Box::new(FileCanvasStore::new(dir)),
@@ -149,10 +149,10 @@ impl WorkbenchOwner {
         )
     }
 
-    /// Read an independent snapshot straight from disk (oracle verification for `GWB-MM-T01/T05`).
+    /// Read an independent snapshot straight from disk.
     pub fn read_disk_snapshot(
         storage_dir: impl AsRef<Path>,
-    ) -> Result<OwnerReadbackSnapshot, WorkbenchError> {
+    ) -> Result<OwnerReadbackSnapshot, GraphError> {
         let dir = storage_dir.as_ref();
         let objects = FileObjectStore::new(dir).load()?;
         let canvases = FileCanvasStore::new(dir).load()?;
@@ -241,9 +241,9 @@ impl WorkbenchOwner {
         &mut self,
         title: impl Into<String>,
         space_id: Option<SpaceId>,
-    ) -> Result<CanvasRecord, WorkbenchError> {
+    ) -> Result<CanvasRecord, GraphError> {
         if self.canvases.canvases.len() >= MAX_CANVASES {
-            return Err(WorkbenchError::CapacityExceeded(format!(
+            return Err(GraphError::CapacityExceeded(format!(
                 "maximum of {MAX_CANVASES} canvases reached"
             )));
         }
@@ -263,7 +263,7 @@ impl WorkbenchOwner {
             space_id,
             placements: Vec::new(),
             connections: Vec::new(),
-            context_mode: WorkbenchContextMode::Plan,
+            context_mode: CanvasMode::Plan,
             revision: Revision(1),
             created_seq: seq,
             updated_seq: seq,
@@ -288,13 +288,13 @@ impl WorkbenchOwner {
     pub fn set_canvas_context_mode(
         &mut self,
         canvas_id: &CanvasId,
-        mode: WorkbenchContextMode,
-    ) -> Result<(), WorkbenchError> {
+        mode: CanvasMode,
+    ) -> Result<(), GraphError> {
         let mut candidate = self.canvases.clone();
         let canvas = candidate
             .canvases
             .get_mut(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
         canvas.context_mode = mode;
         self.commit_canvases(candidate)
     }
@@ -303,10 +303,10 @@ impl WorkbenchOwner {
         &mut self,
         canvas_id: &CanvasId,
         new_title: impl Into<String>,
-    ) -> Result<(), WorkbenchError> {
+    ) -> Result<(), GraphError> {
         let title = new_title.into().trim().to_string();
         if title.is_empty() {
-            return Err(WorkbenchError::InvalidTitle(
+            return Err(GraphError::InvalidTitle(
                 "Canvas title cannot be empty.".to_string(),
             ));
         }
@@ -316,7 +316,7 @@ impl WorkbenchOwner {
         let canvas = candidate
             .canvases
             .get_mut(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
         canvas.title = title;
         canvas.revision = canvas.revision.next();
         canvas.updated_seq = seq;
@@ -324,18 +324,18 @@ impl WorkbenchOwner {
     }
 
     /// Layout-only move: updates ONLY the placement's position, never object/program identity
-    /// or execution bindings (`GWB-MM-T04`, `GWB-FND-003`).
+    /// or execution bindings.
     pub fn move_placement(
         &mut self,
         canvas_id: &CanvasId,
         placement_id: &PlacementId,
         position: CanvasPoint,
-    ) -> Result<(), WorkbenchError> {
+    ) -> Result<(), GraphError> {
         let mut candidate = self.canvases.clone();
         let canvas = candidate
             .canvases
             .get_mut(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
         if let Some(p) = canvas
             .placements
             .iter_mut()
@@ -346,18 +346,17 @@ impl WorkbenchOwner {
         self.commit_canvases(candidate)
     }
 
-    /// Remove a placement from one canvas WITHOUT deleting the underlying object or saved result
-    /// (`GWB-MM-T05`, Amendment §2 "Remove from this canvas").
+    /// Remove a placement from one canvas WITHOUT deleting the underlying object or saved result.
     pub fn remove_placement(
         &mut self,
         canvas_id: &CanvasId,
         placement_id: &PlacementId,
-    ) -> Result<bool, WorkbenchError> {
+    ) -> Result<bool, GraphError> {
         let mut candidate = self.canvases.clone();
         let canvas = candidate
             .canvases
             .get_mut(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
         let before = canvas.placements.len();
         canvas
             .placements
@@ -384,7 +383,7 @@ impl WorkbenchOwner {
         &mut self,
         title: impl Into<String>,
         value: TypedValue,
-    ) -> Result<MaterialObject, WorkbenchError> {
+    ) -> Result<MaterialObject, GraphError> {
         let mut candidate = self.objects.clone();
         candidate.next_seq += 1;
         let seq = candidate.next_seq;
@@ -410,7 +409,7 @@ impl WorkbenchOwner {
         title: impl Into<String>,
         value: TypedValue,
         position: CanvasPoint,
-    ) -> Result<(MaterialObject, PlacementId), WorkbenchError> {
+    ) -> Result<(MaterialObject, PlacementId), GraphError> {
         let mut cand_objects = self.objects.clone();
         cand_objects.next_seq += 1;
         let obj_seq = cand_objects.next_seq;
@@ -450,14 +449,14 @@ impl WorkbenchOwner {
         &mut self,
         object_id: &ObjectId,
         new_value: TypedValue,
-    ) -> Result<MaterialObject, WorkbenchError> {
+    ) -> Result<MaterialObject, GraphError> {
         let mut candidate = self.objects.clone();
         candidate.next_seq += 1;
         let seq = candidate.next_seq;
         let obj = candidate
             .objects
             .get_mut(object_id)
-            .ok_or_else(|| WorkbenchError::ObjectNotFound(object_id.clone()))?;
+            .ok_or_else(|| GraphError::ObjectNotFound(object_id.clone()))?;
         obj.digest = new_value.content_digest();
         obj.value = new_value;
         obj.revision = obj.revision.next();
@@ -486,14 +485,14 @@ impl WorkbenchOwner {
         kind_id: &OperationKindId,
         custom_title: Option<String>,
         position: CanvasPoint,
-    ) -> Result<(StepDefinition, PlacementId), WorkbenchError> {
+    ) -> Result<(StepDefinition, PlacementId), GraphError> {
         if !self.canvases.canvases.contains_key(canvas_id) {
-            return Err(WorkbenchError::CanvasNotFound(canvas_id.clone()));
+            return Err(GraphError::CanvasNotFound(canvas_id.clone()));
         }
         let desc = self
             .registry
             .descriptor(kind_id)
-            .ok_or_else(|| WorkbenchError::UnknownOperation(kind_id.clone()))?;
+            .ok_or_else(|| GraphError::UnknownOperation(kind_id.clone()))?;
         let title = custom_title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or(desc.title);
@@ -526,7 +525,7 @@ impl WorkbenchOwner {
         &self.canvases.steps
     }
 
-    /// Place an existing canonical saved result onto another canvas by reference (`GWB-MM-T05`).
+    /// Place an existing canonical saved result onto another canvas by reference.
     ///
     /// Does NOT duplicate the result and NEVER dispatches its producer!
     pub fn place_result_on_canvas(
@@ -534,9 +533,9 @@ impl WorkbenchOwner {
         canvas_id: &CanvasId,
         result_id: &ResultId,
         position: CanvasPoint,
-    ) -> Result<PlacementId, WorkbenchError> {
+    ) -> Result<PlacementId, GraphError> {
         if !self.executions.results.contains_key(result_id) {
-            return Err(WorkbenchError::ResultNotFound(result_id.clone()));
+            return Err(GraphError::ResultNotFound(result_id.clone()));
         }
         self.place_target(
             canvas_id,
@@ -553,9 +552,9 @@ impl WorkbenchOwner {
         canvas_id: &CanvasId,
         object_id: &ObjectId,
         position: CanvasPoint,
-    ) -> Result<PlacementId, WorkbenchError> {
+    ) -> Result<PlacementId, GraphError> {
         if !self.objects.objects.contains_key(object_id) {
-            return Err(WorkbenchError::ObjectNotFound(object_id.clone()));
+            return Err(GraphError::ObjectNotFound(object_id.clone()));
         }
         self.place_target(
             canvas_id,
@@ -572,7 +571,7 @@ impl WorkbenchOwner {
         canvas_id: &CanvasId,
         target: PlacementTarget,
         position: CanvasPoint,
-    ) -> Result<PlacementId, WorkbenchError> {
+    ) -> Result<PlacementId, GraphError> {
         self.place_target(canvas_id, target, position)
     }
 
@@ -581,15 +580,15 @@ impl WorkbenchOwner {
         canvas_id: &CanvasId,
         target: PlacementTarget,
         position: CanvasPoint,
-    ) -> Result<PlacementId, WorkbenchError> {
+    ) -> Result<PlacementId, GraphError> {
         candidate.next_seq += 1;
         let seq = candidate.next_seq;
         let canvas = candidate
             .canvases
             .get_mut(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
         if canvas.placements.len() >= MAX_PLACEMENTS_PER_CANVAS {
-            return Err(WorkbenchError::CapacityExceeded(format!(
+            return Err(GraphError::CapacityExceeded(format!(
                 "maximum of {MAX_PLACEMENTS_PER_CANVAS} placements per canvas reached"
             )));
         }
@@ -609,7 +608,7 @@ impl WorkbenchOwner {
         canvas_id: &CanvasId,
         target: PlacementTarget,
         position: CanvasPoint,
-    ) -> Result<PlacementId, WorkbenchError> {
+    ) -> Result<PlacementId, GraphError> {
         let mut candidate = self.canvases.clone();
         let placement_id = Self::stage_placement(&mut candidate, canvas_id, target, position)?;
         self.commit_canvases(candidate)?;
@@ -620,21 +619,21 @@ impl WorkbenchOwner {
     ///
     /// For `UsesResult` targeting a step input port, replaces any prior connection to that exact
     /// input port cleanly after the new connection passes validation; if validation or storage
-    /// fails, existing connections and authored values remain completely untouched (`GWB-MM-T02`).
+    /// fails, existing connections and authored values remain completely untouched.
     pub fn connect(
         &mut self,
         canvas_id: &CanvasId,
         relationship: RelationshipKind,
         from: ConnectionEndpoint,
         to: ConnectionTarget,
-    ) -> Result<GraphConnection, WorkbenchError> {
+    ) -> Result<GraphConnection, GraphError> {
         let canvas = self
             .canvases
             .canvases
             .get(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
         if canvas.connections.len() >= MAX_CONNECTIONS_PER_CANVAS {
-            return Err(WorkbenchError::CapacityExceeded(format!(
+            return Err(GraphError::CapacityExceeded(format!(
                 "maximum of {MAX_CONNECTIONS_PER_CANVAS} connections per canvas reached"
             )));
         }
@@ -647,7 +646,7 @@ impl WorkbenchOwner {
         let canvas_mut = candidate
             .canvases
             .get_mut(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
 
         // Single-wire input port semantics: replace any existing UsesResult on the same input port.
         if relationship == RelationshipKind::UsesResult
@@ -683,12 +682,12 @@ impl WorkbenchOwner {
         &mut self,
         canvas_id: &CanvasId,
         connection_id: &ConnectionId,
-    ) -> Result<bool, WorkbenchError> {
+    ) -> Result<bool, GraphError> {
         let mut candidate = self.canvases.clone();
         let canvas = candidate
             .canvases
             .get_mut(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
         let before = canvas.connections.len();
         canvas
             .connections
@@ -728,22 +727,22 @@ impl WorkbenchOwner {
     /// step kind/revision, and `input_basis`, and persist a `Pending` run in the execution ledger.
     ///
     /// Subsequent edits to live objects or the canvas plan before [`Self::complete_step_execution`]
-    /// do NOT mutate this admitted run (`GWB-PGM-005..006`, `GWB-MM-004`).
+    /// do NOT mutate this admitted run.
     pub fn admit_step_execution(
         &mut self,
         canvas_id: &CanvasId,
         step_id: &StepId,
-    ) -> Result<ExecutionRecord, WorkbenchError> {
+    ) -> Result<ExecutionRecord, GraphError> {
         let canvas = self
             .canvases
             .canvases
             .get(canvas_id)
-            .ok_or_else(|| WorkbenchError::CanvasNotFound(canvas_id.clone()))?;
+            .ok_or_else(|| GraphError::CanvasNotFound(canvas_id.clone()))?;
         let step = self
             .canvases
             .steps
             .get(step_id)
-            .ok_or_else(|| WorkbenchError::StepNotFound(step_id.clone()))?;
+            .ok_or_else(|| GraphError::StepNotFound(step_id.clone()))?;
 
         let ctx = self.validation_ctx();
         let readiness = evaluate_step_readiness(canvas, step, &ctx);
@@ -754,13 +753,13 @@ impl WorkbenchOwner {
                     .first()
                     .map(|b| format!("{} {}", b.message, b.remedy))
                     .unwrap_or_else(|| "Step requirements are not met.".to_string());
-                return Err(WorkbenchError::StepBlocked(first));
+                return Err(GraphError::StepBlocked(first));
             }
             StepReadiness::ManualOnly { note } => {
-                return Err(WorkbenchError::StepBlocked(note));
+                return Err(GraphError::StepBlocked(note));
             }
             StepReadiness::Unsupported { reason, remedy } => {
-                return Err(WorkbenchError::StepBlocked(format!("{reason} {remedy}")));
+                return Err(GraphError::StepBlocked(format!("{reason} {remedy}")));
             }
         };
 
@@ -799,16 +798,16 @@ impl WorkbenchOwner {
         &mut self,
         canvas_id: &CanvasId,
         run_id: &RunId,
-    ) -> Result<ResultRecord, WorkbenchError> {
+    ) -> Result<ResultRecord, GraphError> {
         if !self.canvases.canvases.contains_key(canvas_id) {
-            return Err(WorkbenchError::CanvasNotFound(canvas_id.clone()));
+            return Err(GraphError::CanvasNotFound(canvas_id.clone()));
         }
         let run = self
             .executions
             .runs
             .get(run_id)
             .cloned()
-            .ok_or_else(|| WorkbenchError::RunNotFound(run_id.clone()))?;
+            .ok_or_else(|| GraphError::RunNotFound(run_id.clone()))?;
 
         match &run.status {
             ExecutionRunStatus::Completed { result_id } => {
@@ -817,10 +816,10 @@ impl WorkbenchOwner {
                     .results
                     .get(result_id)
                     .cloned()
-                    .ok_or_else(|| WorkbenchError::ResultNotFound(result_id.clone()));
+                    .ok_or_else(|| GraphError::ResultNotFound(result_id.clone()));
             }
             ExecutionRunStatus::Failed { code, reason } => {
-                return Err(WorkbenchError::ExecutionRefused(Box::new(
+                return Err(GraphError::ExecutionRefused(Box::new(
                     ExecutionRefusal::new(
                         code.clone(),
                         reason.clone(),
@@ -829,7 +828,7 @@ impl WorkbenchOwner {
                 )));
             }
             ExecutionRunStatus::Cancelled { reason } => {
-                return Err(WorkbenchError::StepBlocked(format!(
+                return Err(GraphError::StepBlocked(format!(
                     "Run `{}` was cancelled: {reason}",
                     run.run_id
                 )));
@@ -844,12 +843,12 @@ impl WorkbenchOwner {
                 .steps
                 .get(&run.step_id)
                 .map(|s| s.kind_id.clone())
-                .ok_or_else(|| WorkbenchError::StepNotFound(run.step_id.clone()))?,
+                .ok_or_else(|| GraphError::StepNotFound(run.step_id.clone()))?,
         };
         let executor = self
             .registry
             .get(&kind_id)
-            .ok_or_else(|| WorkbenchError::UnknownOperation(kind_id.clone()))?;
+            .ok_or_else(|| GraphError::UnknownOperation(kind_id.clone()))?;
         let desc = executor.descriptor();
 
         let execution_outcome = executor
@@ -892,7 +891,7 @@ impl WorkbenchOwner {
                     };
                 }
                 self.commit_executions(candidate)?;
-                Err(WorkbenchError::ExecutionRefused(Box::new(refusal)))
+                Err(GraphError::ExecutionRefused(Box::new(refusal)))
             }
         }
     }
@@ -902,7 +901,7 @@ impl WorkbenchOwner {
         &mut self,
         canvas_id: &CanvasId,
         step_id: &StepId,
-    ) -> Result<(ExecutionRecord, ResultRecord), WorkbenchError> {
+    ) -> Result<(ExecutionRecord, ResultRecord), GraphError> {
         let pending = self.admit_step_execution(canvas_id, step_id)?;
         let result = self.complete_step_execution(canvas_id, &pending.run_id)?;
         let completed_run = self
@@ -973,9 +972,9 @@ impl WorkbenchOwner {
         result_id: &ResultId,
         target_step_id: &StepId,
         target_port_id: &PortId,
-    ) -> Result<GraphConnection, WorkbenchError> {
+    ) -> Result<GraphConnection, GraphError> {
         if !self.executions.results.contains_key(result_id) {
-            return Err(WorkbenchError::ResultNotFound(result_id.clone()));
+            return Err(GraphError::ResultNotFound(result_id.clone()));
         }
         self.connect(
             canvas_id,
@@ -1016,28 +1015,28 @@ impl WorkbenchOwner {
         }
     }
 
-    fn take_injected_failure(&mut self) -> Result<(), WorkbenchError> {
+    fn take_injected_failure(&mut self) -> Result<(), GraphError> {
         if let Some(reason) = self.fail_next_write.take() {
-            return Err(WorkbenchError::Storage(reason));
+            return Err(GraphError::Storage(reason));
         }
         Ok(())
     }
 
-    fn commit_objects(&mut self, candidate: ObjectsState) -> Result<(), WorkbenchError> {
+    fn commit_objects(&mut self, candidate: ObjectsState) -> Result<(), GraphError> {
         self.take_injected_failure()?;
         self.object_store.save(&candidate)?;
         self.objects = candidate;
         Ok(())
     }
 
-    fn commit_canvases(&mut self, candidate: CanvasesState) -> Result<(), WorkbenchError> {
+    fn commit_canvases(&mut self, candidate: CanvasesState) -> Result<(), GraphError> {
         self.take_injected_failure()?;
         self.canvas_store.save(&candidate)?;
         self.canvases = candidate;
         Ok(())
     }
 
-    fn commit_executions(&mut self, candidate: ExecutionsState) -> Result<(), WorkbenchError> {
+    fn commit_executions(&mut self, candidate: ExecutionsState) -> Result<(), GraphError> {
         self.take_injected_failure()?;
         self.execution_store.save(&candidate)?;
         self.executions = candidate;
@@ -1048,7 +1047,7 @@ impl WorkbenchOwner {
         &mut self,
         cand_objects: ObjectsState,
         cand_canvases: CanvasesState,
-    ) -> Result<(), WorkbenchError> {
+    ) -> Result<(), GraphError> {
         self.take_injected_failure()?;
         self.object_store.save(&cand_objects)?;
         if let Err(err) = self.canvas_store.save(&cand_canvases) {

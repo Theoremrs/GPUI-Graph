@@ -11,7 +11,7 @@ use crate::design::CanvasRect;
 use crate::model::CanvasPoint;
 
 /// Routes stop searching for detours beyond this many nodes, and wires stop getting separate lanes
-/// beyond this many sources (`DOD-007`); wires then draw direct and turn midway.
+/// beyond this many sources; wires then draw direct and turn midway.
 pub const MAX_ROUTED_OBSTACLES: usize = 96;
 
 /// Which edge of its node a wire leaves or enters.

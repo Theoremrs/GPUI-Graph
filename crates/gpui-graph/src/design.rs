@@ -1,5 +1,5 @@
 //! Mathematically composable design profiles, algebraic layout expressions, spatial
-//! constraints, measured-bounds feedback, and explainable layout resolution (`GWB-DES-*`, `GWB-MAP-*`).
+//! constraints, measured-bounds feedback, and explainable layout resolution.
 //!
 //! Pure and GPUI-independent so any host renderer (including `gpui-graph-canvas` and external
 //! consumers) can evaluate profiles, feed back measured GPUI element dimensions, avoid card
@@ -551,7 +551,7 @@ pub struct ResolutionExplanation {
     pub traces: Vec<ConstraintResolutionTrace>,
 }
 
-/// Minimap projection for one node inside the persistent corner minimap (`GWB-MAP-*`).
+/// Minimap projection for one node inside the persistent corner minimap.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MinimapNodeProjection {
     pub placement_id: PlacementId,
@@ -653,7 +653,7 @@ impl CanvasLayoutResolver {
     }
 
     /// Compute a viewport pan offset that centers `active_placement` inside the visible area
-    /// above any bottom overlay exclusion zone (**active-node following**, `GWB-MAP-*`).
+    /// above any bottom overlay exclusion zone.
     pub fn follow_active_node_transform(
         layout: &ResolvedCanvasLayout,
         active_placement: &PlacementId,
@@ -907,7 +907,7 @@ impl CanvasLayoutResolver {
 mod tests {
     use super::*;
     use crate::ids::{CanvasId, ObjectId, Revision};
-    use crate::model::{CanvasPlacement, PlacementTarget, WorkbenchContextMode};
+    use crate::model::{CanvasMode, CanvasPlacement, PlacementTarget};
 
     fn empty_canvas() -> CanvasRecord {
         CanvasRecord {
@@ -916,7 +916,7 @@ mod tests {
             space_id: None,
             placements: Vec::new(),
             connections: Vec::new(),
-            context_mode: WorkbenchContextMode::Plan,
+            context_mode: CanvasMode::Plan,
             revision: Revision(1),
             created_seq: 1,
             updated_seq: 1,

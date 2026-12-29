@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui_graph_workbench::{
+use gpui_graph::{
     CanvasPoint, CanvasRecord, CanvasRect, PlacementId, PortSide, ResolvedCanvasLayout,
     RoutingMetrics, WireEnd, WireSegment, route_wire,
 };

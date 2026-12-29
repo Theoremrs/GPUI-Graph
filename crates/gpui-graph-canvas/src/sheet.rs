@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui_graph_workbench::PortKey;
+use gpui_graph::PortKey;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};

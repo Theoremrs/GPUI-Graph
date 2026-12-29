@@ -12,7 +12,7 @@ use crate::model::{
     CanvasRecord, ConnectionEndpoint, ConnectionTarget, GraphConnection, PlacementTarget,
     ResultFreshness,
 };
-use crate::owner::WorkbenchOwner;
+use crate::owner::GraphOwner;
 use crate::types::RelationshipKind;
 
 /// One named attachment point on a placed node.
@@ -130,7 +130,7 @@ impl EndpointIndex {
     pub fn source(
         &self,
         endpoint: &ConnectionEndpoint,
-        owner: &WorkbenchOwner,
+        owner: &GraphOwner,
     ) -> Result<PortRef, EndpointGap> {
         match endpoint {
             ConnectionEndpoint::ObjectOutput { object_id } => self
@@ -215,7 +215,7 @@ pub struct Lineage {
 /// connections accepted by `follow`. Siblings that merely share an ancestor are excluded.
 pub fn lineage(
     canvas: &CanvasRecord,
-    owner: &WorkbenchOwner,
+    owner: &GraphOwner,
     index: &EndpointIndex,
     start: &PlacementId,
     follow: impl Fn(&GraphConnection) -> bool,
@@ -278,7 +278,7 @@ impl StaleImpact {
     }
 }
 
-impl WorkbenchOwner {
+impl GraphOwner {
     /// Read which steps with a saved result on `canvas_id` are out of date, directly or through a
     /// stale producer. Never dispatches work.
     pub fn stale_impact(&self, canvas_id: &CanvasId) -> StaleImpact {
@@ -419,7 +419,7 @@ mod tests {
     }
 
     struct Fixture {
-        owner: WorkbenchOwner,
+        owner: GraphOwner,
         canvas_id: CanvasId,
         source: crate::ids::ObjectId,
         source_pl: PlacementId,
@@ -433,7 +433,7 @@ mod tests {
         fn new() -> Self {
             let mut registry = OperationRegistry::new();
             registry.register(Arc::new(Merge));
-            let mut owner = WorkbenchOwner::new_in_memory(registry, DependencyAvailability::new());
+            let mut owner = GraphOwner::new_in_memory(registry, DependencyAvailability::new());
             let canvas_id = owner.create_canvas("Graph", None).unwrap().canvas_id;
             let at = CanvasPoint::new(0.0, 0.0);
             let mut object = |title: &str| {

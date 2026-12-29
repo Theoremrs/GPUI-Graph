@@ -8,9 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use gpui_graph_workbench::{
-    CanvasPoint, CanvasRect, PlacementId, PortKey, PortRef, PortSide, WireEnd,
-};
+use gpui_graph::{CanvasPoint, CanvasRect, PlacementId, PortKey, PortRef, PortSide, WireEnd};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, App, Bounds, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,

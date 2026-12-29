@@ -1,8 +1,8 @@
-//! Standalone, Theorem-independent Graph Workbench core library.
+//! Graph model and storage.
 //!
 //! Preserves independent lifetimes and identities for saved canvases, canvas placements,
 //! canonical material objects, registered operations, typed connections, execution runs,
-//! and saved results (`GWB-FND-003`, `GWB-PGM-005..007`, `GWB-MM-001..008`, `GWB-MM-T08`).
+//! and saved results.
 
 pub mod builtins;
 pub mod design;
@@ -31,12 +31,12 @@ pub use ids::{
     PortId, ResultId, Revision, RunId, SpaceId, StepId,
 };
 pub use model::{
-    CanvasPlacement, CanvasPoint, CanvasRecord, ConnectionEndpoint, ConnectionRefusal,
+    CanvasMode, CanvasPlacement, CanvasPoint, CanvasRecord, ConnectionEndpoint, ConnectionRefusal,
     ConnectionTarget, ExecutionRecord, ExecutionRunStatus, GraphConnection, InputBasisSnapshot,
     MaterialObject, OwnerReadbackSnapshot, PlacementTarget, ReadinessBlocker, ResultFreshness,
-    ResultRecord, StepDefinition, StepReadiness, WorkbenchContextMode,
+    ResultRecord, StepDefinition, StepReadiness,
 };
-pub use owner::{WorkbenchError, WorkbenchOwner};
+pub use owner::{GraphError, GraphOwner};
 pub use registry::{
     DependencyAvailability, DependencySpec, ExecutionPolicy, ExecutionRefusal, OperationDescriptor,
     OperationExecutor, OperationRegistry, PortSpec,

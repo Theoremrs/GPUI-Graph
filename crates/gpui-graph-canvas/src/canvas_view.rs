@@ -14,11 +14,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_graph_workbench::{
+use gpui_graph::{
     CameraFit, CanvasLayoutResolver, CanvasPlacement, CanvasPoint, CanvasRecord, CanvasRect,
-    ConnectionTarget, DesignProfile, EndpointIndex, GraphConnection, MAX_ZOOM, MIN_ZOOM,
-    MeasuredCanvasMetrics, MeasuredNodeSize, PlacementId, PlacementTarget, PortKey, PortRef,
-    ResolutionExplanation, ResolvedCanvasLayout, ViewportTransform, WorkbenchOwner,
+    ConnectionTarget, DesignProfile, EndpointIndex, GraphConnection, GraphOwner, MAX_ZOOM,
+    MIN_ZOOM, MeasuredCanvasMetrics, MeasuredNodeSize, PlacementId, PlacementTarget, PortKey,
+    PortRef, ResolutionExplanation, ResolvedCanvasLayout, ViewportTransform,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
@@ -105,7 +105,7 @@ enum CanvasDragMode {
         last_screen: (f32, f32),
     },
     Node {
-        canvas_id: gpui_graph_workbench::CanvasId,
+        canvas_id: gpui_graph::CanvasId,
         placement_id: PlacementId,
         grab_offset_canvas: (f32, f32),
     },
@@ -117,7 +117,7 @@ pub(crate) type ConnectionEnds = Result<(PortRef, PortRef), (Option<PortRef>, St
 /// Row spacing assumed for ports a presenter did not mark, in canvas units.
 const FALLBACK_PORT_PITCH: f32 = 20.0;
 
-/// Reusable, Platinum-independent native GPUI spatial graph canvas widget.
+/// Reusable, native GPUI spatial graph canvas widget.
 pub struct GraphCanvasView<H: GraphCanvasHost> {
     pub(crate) host: Entity<H>,
     focus_handle: FocusHandle,
@@ -817,7 +817,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
     fn begin_node_drag(
         &mut self,
         event: &MouseDownEvent,
-        canvas_id: gpui_graph_workbench::CanvasId,
+        canvas_id: gpui_graph::CanvasId,
         placement_id: PlacementId,
         origin: (f32, f32),
         window: &mut Window,
@@ -1315,7 +1315,7 @@ fn is_external(target: &PlacementTarget) -> bool {
 fn fallback_port_y(
     port: &PortRef,
     canvas_rec: &CanvasRecord,
-    owner: &WorkbenchOwner,
+    owner: &GraphOwner,
     anchor_y: f32,
 ) -> f32 {
     let descriptor = canvas_rec
@@ -1328,7 +1328,7 @@ fn fallback_port_y(
         })
         .and_then(|step| owner.registry().descriptor(&step.kind_id));
     let row = descriptor.map_or(0, |descriptor| {
-        let position = |ports: &[gpui_graph_workbench::PortSpec], wanted| {
+        let position = |ports: &[gpui_graph::PortSpec], wanted| {
             ports
                 .iter()
                 .position(|spec| &spec.port_id == wanted)

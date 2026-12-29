@@ -7,13 +7,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use gpui_graph_canvas::{ActiveWorkSummary, GraphCanvasHost, GraphCanvasView, ResolvedWire};
-use gpui_graph_workbench::{
+use gpui_graph::{
     CanvasId, CanvasPoint, CanvasRect, ConnectionEndpoint, ConnectionId, ConnectionTarget,
-    DependencyAvailability, ExecutionPolicy, ExecutionRefusal, OperationDescriptor,
+    DependencyAvailability, ExecutionPolicy, ExecutionRefusal, GraphOwner, OperationDescriptor,
     OperationExecutor, OperationKindId, OperationRegistry, PlacementId, PlacementTarget, PortId,
-    PortKey, PortRef, PortSpec, RelationshipKind, StepId, TypedValue, ValueType, WorkbenchOwner,
+    PortKey, PortRef, PortSpec, RelationshipKind, StepId, TypedValue, ValueType,
 };
+use gpui_graph_canvas::{ActiveWorkSummary, GraphCanvasHost, GraphCanvasView, ResolvedWire};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement,
@@ -60,7 +60,7 @@ fn text(body: &str) -> TypedValue {
 }
 
 struct SmallHost {
-    owner: WorkbenchOwner,
+    owner: GraphOwner,
     canvas_id: CanvasId,
     work: Vec<ActiveWorkSummary>,
 }
@@ -69,7 +69,7 @@ impl SmallHost {
     fn new() -> Self {
         let mut registry = OperationRegistry::new();
         registry.register(Arc::new(Compare));
-        let mut owner = WorkbenchOwner::new_in_memory(registry, DependencyAvailability::new());
+        let mut owner = GraphOwner::new_in_memory(registry, DependencyAvailability::new());
         let canvas_id = owner.create_canvas("Ports", None).unwrap().canvas_id;
         Self {
             owner,
@@ -121,7 +121,7 @@ impl SmallHost {
 }
 
 impl GraphCanvasHost for SmallHost {
-    fn owner<'a>(&'a self, _: &'a App) -> &'a WorkbenchOwner {
+    fn owner<'a>(&'a self, _: &'a App) -> &'a GraphOwner {
         &self.owner
     }
 

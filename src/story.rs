@@ -4,8 +4,8 @@
 //! exactly the interaction that was checked. Give every act its own window update: a control's
 //! events reach their subscribers only once the update that dispatched the input has finished.
 
+use gpui_graph::{PlacementId, RelationshipKind, ViewportTransform, WireSegment};
 use gpui_graph_canvas::GraphCanvasHost as _;
-use gpui_graph_workbench::{PlacementId, RelationshipKind, ViewportTransform, WireSegment};
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{App, Entity, MouseButton, Pixels, Point, Window, point, px};
 

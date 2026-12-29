@@ -17,7 +17,7 @@ pub const OP_MANUAL_TASK: &str = "core.manual_task";
 pub const OP_CURRENCY_EXCHANGE: &str = "core.currency_exchange";
 pub const DEP_EXCHANGE_RATE_TABLE: &str = "dep.exchange_rate_table";
 
-/// Register Platinum's reference-host deterministic operations and default dependency state.
+/// Register the reference host's deterministic operations and default dependency state.
 pub fn register_reference_host_operations(
     registry: &mut OperationRegistry,
     dependencies: &mut DependencyAvailability,
@@ -184,7 +184,7 @@ impl OperationExecutor for SubtractCurrencyOp {
     }
 }
 
-/// Manual human task that never fabricates an engine execution (`GWB-DOM-005/006`).
+/// Manual human task that never fabricates an engine execution.
 pub struct ManualTaskOp;
 
 impl OperationExecutor for ManualTaskOp {
@@ -228,7 +228,7 @@ impl OperationExecutor for ManualTaskOp {
     }
 }
 
-/// Deterministic USD -> EUR reference converter requiring an advertised dependency (`GWB-MM-T02`).
+/// Deterministic USD -> EUR reference converter requiring an advertised dependency.
 pub struct CurrencyExchangeOp;
 
 impl OperationExecutor for CurrencyExchangeOp {

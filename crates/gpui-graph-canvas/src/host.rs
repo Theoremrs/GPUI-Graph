@@ -1,13 +1,12 @@
 //! Host integration boundary for [`crate::GraphCanvasView`].
 //!
-//! Zero dependency on Platinum application types (`DesktopController`, `ComposerView`, or Theorem),
-//! enabling any independent GPUI application to mount the spatial canvas, attach its own
-//! [`WorkbenchOwner`], supply optional floating chrome/composer overlays on the unified surface,
-//! and bridge active-work controls (`EXT-010`, `PKG-003`, `GWB-MM-T08`).
+//! A GPUI application can mount the spatial canvas, attach its own
+//! [`GraphOwner`], supply optional floating chrome/composer overlays on the unified surface,
+//! and bridge active-work controls.
 
-use gpui_graph_workbench::{
-    CanvasId, CanvasPlacement, CanvasPoint, CanvasRecord, MeasuredNodeSize, PlacementId,
-    PlacementTarget, ResolvedCanvasLayout, SemanticDetailLevel, WorkbenchOwner,
+use gpui_graph::{
+    CanvasId, CanvasPlacement, CanvasPoint, CanvasRecord, GraphOwner, MeasuredNodeSize,
+    PlacementId, PlacementTarget, ResolvedCanvasLayout, SemanticDetailLevel,
 };
 use gpui_kit::{AnyElement, App, Context, Hsla, Window};
 
@@ -15,7 +14,7 @@ use crate::ports::NodeHandle;
 use crate::sheet::NodeTone;
 
 /// Host-agnostic summary of one active running work item surfaced in the corner minimap
-/// and active-work compact controls (`GWB-DEM-001..003`, `GWB-MM-T03`).
+/// and active-work compact controls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveWorkSummary {
     pub work_id: String,
@@ -60,11 +59,11 @@ pub struct HostNodeRenderArgs<'a> {
 
 /// Public integration contract implemented by any GPUI host entity mounting [`crate::GraphCanvasView`].
 pub trait GraphCanvasHost: Sized + 'static {
-    /// Read the authoritative [`WorkbenchOwner`] (which may use custom [`gpui_graph_workbench::ObjectOwner`],
-    /// [`gpui_graph_workbench::CanvasStore`], and [`gpui_graph_workbench::ExecutionOwner`] backends).
-    fn owner<'a>(&'a self, cx: &'a App) -> &'a WorkbenchOwner;
+    /// Read the authoritative [`GraphOwner`] (which may use custom [`gpui_graph::ObjectOwner`],
+    /// [`gpui_graph::CanvasStore`], and [`gpui_graph::ExecutionOwner`] backends).
+    fn owner<'a>(&'a self, cx: &'a App) -> &'a GraphOwner;
 
-    /// Currently open [`CanvasId`], or `None` when displaying the workbench home/landing state.
+    /// Currently open [`CanvasId`], or `None` when displaying the graph home/landing state.
     fn active_canvas_id(&self, cx: &App) -> Option<CanvasId>;
 
     /// Currently active/running placement on the canvas (tracked when active-node following is on).

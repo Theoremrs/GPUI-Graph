@@ -1,6 +1,6 @@
-//! Independent consumer extension test (`GWB-MM-T08`, `EXT-010`, `PKG-003`, `DEM-005`).
+//! Independent consumer extension test.
 //!
-//! Uses ONLY `gpui-graph-workbench`'s public API (zero core edits, zero Theorem dependency)
+//! Uses ONLY `gpui-graph`'s public API
 //! to register two consumer-owned domain operation kinds:
 //! 1. `acme.thermal.celsius_to_kelvin` — custom typed input/output, deterministic execution
 //! 2. `acme.thermal.cloud_cfd_solver` — truthful `ExecutionPolicy::Unsupported` state
@@ -8,10 +8,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use gpui_graph_workbench::{
+use gpui_graph::{
     CanvasPoint, ConnectionEndpoint, ConnectionTarget, DependencyAvailability, ExecutionPolicy,
-    ExecutionRefusal, OperationDescriptor, OperationExecutor, OperationKindId, OperationRegistry,
-    PortId, PortSpec, RelationshipKind, StepReadiness, TypedValue, ValueType, WorkbenchOwner,
+    ExecutionRefusal, GraphOwner, OperationDescriptor, OperationExecutor, OperationKindId,
+    OperationRegistry, PortId, PortSpec, RelationshipKind, StepReadiness, TypedValue, ValueType,
 };
 use serde_json::json;
 
@@ -140,12 +140,12 @@ impl OperationExecutor for UnsupportedCloudCfdOp {
 
 #[test]
 fn gwb_mm_t08_independent_consumer_registers_custom_domain_and_truthful_unsupported_kind() {
-    // Notice: starts from a completely empty OperationRegistry (no built-ins forced, zero Theorem).
+    // Notice: starts from a completely empty OperationRegistry (no built-ins forced).
     let mut registry = OperationRegistry::new();
     registry.register(Arc::new(CelsiusToKelvinOp));
     registry.register(Arc::new(UnsupportedCloudCfdOp));
 
-    let mut owner = WorkbenchOwner::new_in_memory(registry, DependencyAvailability::new());
+    let mut owner = GraphOwner::new_in_memory(registry, DependencyAvailability::new());
     let canvas = owner.create_canvas("Thermal Study", None).expect("canvas");
 
     // Custom typed input + incompatible text document to verify type checking transfers cleanly.

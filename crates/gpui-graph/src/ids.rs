@@ -1,4 +1,4 @@
-//! Typed domain identifiers for the standalone Graph Workbench library (`DOD-005`).
+//! Typed domain identifiers for the standalone graph library.
 //!
 //! Each identity kind is a distinct newtype so canvases, placements, canonical objects,
 //! authored steps, connections, results, runs, ports, and operation kinds can never be

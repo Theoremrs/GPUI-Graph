@@ -1,31 +1,29 @@
-//! Behavioral contract tests for the standalone `gpui-graph-workbench` library.
+//! Behavioral contract tests for the standalone `gpui-graph` library.
 //!
-//! Covers cold-start Task A composition/revision/reuse/reopen (`GWB-MM-T01`),
-//! incompatible connection refusal + dependency removal/restore (`GWB-MM-T02`),
-//! layout-only move semantics (`GWB-MM-T04`), and cross-canvas placement/identity/lifetime
-//! (`GWB-MM-T05`).
+//! Covers composing, revising, reusing and reopening graphs,
+//! incompatible connection refusal + dependency removal/restore,
+//! layout-only move semantics, and cross-canvas placement/identity/lifetime.
 
-use gpui_graph_workbench::{
+use gpui_graph::{
     CanvasPoint, ConnectionEndpoint, ConnectionTarget, CurrencyCode, DEP_EXCHANGE_RATE_TABLE,
-    DependencyAvailability, DependencyId, ExecutionRunStatus, MoneyAmount, OP_CURRENCY_EXCHANGE,
-    OP_MANUAL_TASK, OP_SUBTRACT_CURRENCY, OP_TOTAL_CURRENCY_LIST, OperationKindId,
-    OperationRegistry, PlacementTarget, PortId, RelationshipKind, ResultFreshness, StepReadiness,
-    TypedValue, WorkbenchError, WorkbenchOwner, parse_numeric_list_to_cents,
-    register_reference_host_operations,
+    DependencyAvailability, DependencyId, ExecutionRunStatus, GraphError, GraphOwner, MoneyAmount,
+    OP_CURRENCY_EXCHANGE, OP_MANUAL_TASK, OP_SUBTRACT_CURRENCY, OP_TOTAL_CURRENCY_LIST,
+    OperationKindId, OperationRegistry, PlacementTarget, PortId, RelationshipKind, ResultFreshness,
+    StepReadiness, TypedValue, parse_numeric_list_to_cents, register_reference_host_operations,
 };
 use tempfile::tempdir;
 
-fn make_owner(dir: &std::path::Path) -> WorkbenchOwner {
+fn make_owner(dir: &std::path::Path) -> GraphOwner {
     let mut reg = OperationRegistry::new();
     let mut deps = DependencyAvailability::new();
     register_reference_host_operations(&mut reg, &mut deps);
-    WorkbenchOwner::open(dir, reg, deps).expect("open workbench owner")
+    GraphOwner::open(dir, reg, deps).expect("open graph owner")
 }
 
 #[test]
 fn task_a_cold_start_create_run_revise_reuse_and_reopen_without_redispatch() {
     let tmp = tempdir().expect("tempdir");
-    let owner_dir = tmp.path().join("workbench-owner");
+    let owner_dir = tmp.path().join("graph-owner");
 
     // 1. Start completely empty (zero pre-created canvases, inputs, steps, links, or results).
     let (canvas_id, total_step_id, sub_step_id, total_250_id, total_270_id, rem_30_id) = {
@@ -252,7 +250,7 @@ fn task_a_cold_start_create_run_revise_reuse_and_reopen_without_redispatch() {
     );
 
     // Independent disk readback oracle agrees.
-    let disk = WorkbenchOwner::read_disk_snapshot(&owner_dir).expect("read disk oracle");
+    let disk = GraphOwner::read_disk_snapshot(&owner_dir).expect("read disk oracle");
     assert_eq!(disk.dispatch_count, 3);
     assert_eq!(disk.canvas_count, 1);
     assert_eq!(disk.result_count, 3);
@@ -311,7 +309,7 @@ fn t02_incompatible_connection_refused_with_retained_work_and_dependency_recover
         .expect_err("TextDocument must be rejected for numeric list port");
 
     match err {
-        WorkbenchError::ConnectionRefused(refusal) => {
+        GraphError::ConnectionRefused(refusal) => {
             assert!(refusal.reason.contains("Text document"));
             assert!(refusal.reason.contains("Numeric list"));
             assert!(!refusal.remedy.is_empty());
@@ -355,7 +353,7 @@ fn t02_incompatible_connection_refused_with_retained_work_and_dependency_recover
         .expect("run succeeds");
     assert_eq!(res_250.value.summary_text(), "250 USD");
 
-    // Second leg of GWB-MM-T02: remove an advertised required dependency, observe local blocker,
+    // Remove an advertised required dependency, observe local blocker,
     // restore through available path, and succeed.
     let (fx_step, _) = owner
         .add_step_to_canvas(

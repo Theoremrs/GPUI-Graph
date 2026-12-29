@@ -22,7 +22,7 @@ pub struct ResolvedSource {
     pub digest: String,
 }
 
-/// Borrowed read-only view of authoritative workbench state for pure validation queries.
+/// Borrowed read-only view of authoritative graph state for pure validation queries.
 #[derive(Clone, Copy)]
 pub struct ValidationContext<'a> {
     pub objects: &'a BTreeMap<ObjectId, MaterialObject>,
@@ -138,7 +138,7 @@ fn creates_step_cycle(
     false
 }
 
-/// Validate a proposed typed connection locally before admitting it to a canvas (`GWB-MM-T02`).
+/// Validate a proposed typed connection locally before admitting it to a canvas.
 pub fn validate_connection(
     canvas: &CanvasRecord,
     relationship: RelationshipKind,
@@ -571,7 +571,7 @@ pub fn resolve_step_inputs(
 /// Compare a saved [`ResultRecord`]'s immutable `input_basis` against current live sources.
 ///
 /// Editing an input marks older results visibly stale (`ResultFreshness::Stale`) without
-/// deleting or silently overwriting them (`GWB-MM-006`, `GWB-MM-T01`).
+/// deleting or silently overwriting them.
 pub fn evaluate_result_freshness(
     result: &ResultRecord,
     canvas: Option<&CanvasRecord>,

@@ -5,13 +5,13 @@
 
 use std::time::Instant;
 
+use gpui_graph::{
+    CameraFit, CanvasLayoutResolver, CanvasRect, DesignExpression, DesignProfile,
+    MeasuredCanvasMetrics, PlacementId, ViewportTransform,
+};
 use gpui_graph_canvas::{
     CanvasChrome, CanvasPalette, GraphCanvasHost as _, GraphCanvasView, MinimapPresence,
     MinimapStyle,
-};
-use gpui_graph_workbench::{
-    CameraFit, CanvasLayoutResolver, CanvasRect, DesignExpression, DesignProfile,
-    MeasuredCanvasMetrics, PlacementId, ViewportTransform,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
