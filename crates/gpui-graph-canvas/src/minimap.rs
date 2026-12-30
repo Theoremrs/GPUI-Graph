@@ -87,7 +87,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                 let a = rects.get(&from.placement_id)?;
                 let b = rects.get(&to.placement_id)?;
                 let (style, decoration) = self.edge_presenters.resolve(connection, owner, cx);
-                let corners = self.edge_presenters.corners(connection);
+                let corners = self.edge_presenters.corners(connection, owner, cx);
                 let route = if corners.is_empty() {
                     route_wire(
                         WireEnd {

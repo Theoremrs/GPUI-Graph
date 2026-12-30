@@ -164,15 +164,29 @@ pub fn route_wire(
     routing: EdgeRouting,
     metrics: RoutingMetrics,
 ) -> WireRoute {
+    route_wire_within(start, end, own, others, routing, metrics).0
+}
+
+/// [`route_wire`], with the area it looked at. The route stays the same for as long as the wire's own
+/// nodes do and nothing in that area appears, disappears or changes shape, so it can be kept.
+pub fn route_wire_within(
+    start: WireEnd,
+    end: WireEnd,
+    own: &[CanvasRect],
+    others: &[CanvasRect],
+    routing: EdgeRouting,
+    metrics: RoutingMetrics,
+) -> (WireRoute, CanvasRect) {
     let direct = match routing {
         EdgeRouting::Curve => direct_curve(start, end, metrics),
         EdgeRouting::Elbow => direct_elbow(start, end, metrics),
     };
     let trace = Trace::new(&direct);
+    let mut area = trace.bounds;
     if faces_forward(start, end, metrics)
         && !own.iter().chain(others).any(|rect| trace.enters(rect))
     {
-        return direct;
+        return (direct, area);
     }
 
     // Seed the visibility grid with actual blockers. A new turn may reach another
@@ -184,7 +198,7 @@ pub fn route_wire(
         for rect in others {
             if blocked.enters(rect) && !local.contains(rect) {
                 if own.len() + local.len() >= MAX_ROUTED_OBSTACLES {
-                    return direct;
+                    return (direct, area);
                 }
                 local.push(*rect);
             }
@@ -197,12 +211,13 @@ pub fn route_wire(
         };
         let candidate = rounded(&points, metrics.corner_radius);
         blocked = Trace::new(&candidate);
+        area = area.union(&blocked.bounds);
         if !own.iter().chain(others).any(|rect| blocked.enters(rect)) {
-            return candidate;
+            return (candidate, area);
         }
     }
     // A dense or impassable neighbourhood still has a bounded, deterministic fallback.
-    direct
+    (direct, area)
 }
 
 /// A right-angled route through corners the caller chose, for wires that should share a path.
@@ -468,6 +483,56 @@ fn direct_elbow(start: WireEnd, end: WireEnd, metrics: RoutingMetrics) -> WireRo
     )
 }
 
+/// Which steps between neighbouring crossings of the grid lead through a wall. Marked once per
+/// search, because the search itself would ask about every wall at every step.
+struct Blocked {
+    width: usize,
+    /// From a crossing to the next one right of it, and to the next one below it.
+    right: Vec<bool>,
+    down: Vec<bool>,
+}
+
+impl Blocked {
+    fn new(walls: &[CanvasRect], xs: &[f32], ys: &[f32]) -> Self {
+        // Lines strictly inside a wall, and steps that overlap it.
+        let lines = |axis: &[f32], from: f32, to: f32| {
+            axis.partition_point(|v| *v <= from)..axis.partition_point(|v| *v < to)
+        };
+        let steps = |axis: &[f32], from: f32, to: f32| {
+            let first = axis.partition_point(|v| *v <= from).saturating_sub(1);
+            first..axis.partition_point(|v| *v < to).min(axis.len() - 1)
+        };
+        let width = xs.len();
+        let mut marked = Self {
+            width,
+            right: vec![false; width * ys.len()],
+            down: vec![false; width * ys.len()],
+        };
+        for wall in walls {
+            for row in lines(ys, wall.y, wall.bottom()) {
+                for col in steps(xs, wall.x, wall.right()) {
+                    marked.right[row * width + col] = true;
+                }
+            }
+            for row in steps(ys, wall.y, wall.bottom()) {
+                for col in lines(xs, wall.x, wall.right()) {
+                    marked.down[row * width + col] = true;
+                }
+            }
+        }
+        marked
+    }
+
+    fn between(&self, a: (usize, usize), b: (usize, usize)) -> bool {
+        let at = a.1.min(b.1) * self.width + a.0.min(b.0);
+        if a.1 == b.1 {
+            self.right[at]
+        } else {
+            self.down[at]
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Visit {
     cost: f32,
@@ -523,6 +588,8 @@ fn detour(
     let (from_col, from_row) = (column(leave.x)?, row(leave.y)?);
     let (to_col, to_row) = (column(arrive.x)?, row(arrive.y)?);
 
+    let blocked = Blocked::new(&walls, &xs, &ys);
+
     // State is a grid crossing plus the axis the path arrived on, so bends can be charged.
     let width = xs.len();
     let cells = width * ys.len();
@@ -559,7 +626,7 @@ fn detour(
                 continue;
             };
             let there = CanvasPoint::new(xs[next_col], ys[next_row]);
-            if walls.iter().any(|wall| crosses(wall, here, there)) {
+            if blocked.between((col, row), (next_col, next_row)) {
                 continue;
             }
             // The final approach is horizontal, so arriving vertically costs one more bend.
@@ -724,6 +791,90 @@ fn inset(rect: &CanvasRect, by: f32) -> CanvasRect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Numbers that look random and are the same every time.
+    fn scattered(seed: &mut u64, below: f32) -> f32 {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963);
+        (*seed >> 40) as f32 / (1u64 << 24) as f32 * below
+    }
+
+    #[test]
+    fn marking_walls_once_answers_as_asking_every_wall_does() {
+        let mut seed = 7;
+        for _ in 0..200 {
+            let mut axis = |count: usize| {
+                let mut lines: Vec<f32> = (0..count)
+                    .map(|_| scattered(&mut seed, 60.0).round())
+                    .collect();
+                lines.sort_by(f32::total_cmp);
+                lines.dedup();
+                lines
+            };
+            let (xs, ys) = (axis(14), axis(9));
+            let walls: Vec<CanvasRect> = (0..6)
+                .map(|_| {
+                    let mut next = |below| scattered(&mut seed, below).round();
+                    CanvasRect::new(next(50.0), next(50.0), next(25.0), next(25.0))
+                })
+                .collect();
+            let blocked = Blocked::new(&walls, &xs, &ys);
+            let asked = |a: (usize, usize), b: (usize, usize)| {
+                let at = |(col, row): (usize, usize)| CanvasPoint::new(xs[col], ys[row]);
+                walls.iter().any(|wall| crosses(wall, at(a), at(b)))
+            };
+            for row in 0..ys.len() {
+                for col in 0..xs.len() {
+                    for next in [(col + 1, row), (col, row + 1)] {
+                        if next.0 < xs.len() && next.1 < ys.len() {
+                            assert_eq!(blocked.between((col, row), next), asked((col, row), next));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_outside_the_area_a_route_looked_at_never_changes_it() {
+        let mut seed = 11;
+        let mut kept = 0;
+        for round in 0..400 {
+            let mut card = || {
+                let (x, y) = (scattered(&mut seed, 900.0), scattered(&mut seed, 600.0));
+                CanvasRect::new(x, y, 60.0 + scattered(&mut seed, 90.0), 24.0)
+            };
+            let own = [card(), card()];
+            let mut others: Vec<CanvasRect> = (0..12).map(|_| card()).collect();
+            let end = |rect: &CanvasRect, side| WireEnd {
+                point: CanvasPoint::new(
+                    if side == PortSide::Left {
+                        rect.x
+                    } else {
+                        rect.right()
+                    },
+                    rect.center().y,
+                ),
+                side,
+            };
+            let ends = (end(&own[0], PortSide::Right), end(&own[1], PortSide::Left));
+            let routing = [EdgeRouting::Elbow, EdgeRouting::Curve][round % 2];
+            let route = |others: &[CanvasRect]| {
+                let metrics = RoutingMetrics::default();
+                route_wire_within(ends.0, ends.1, &own, others, routing, metrics)
+            };
+            let (before, area) = route(&others);
+            let moved = card();
+            if overlaps(&area, &others[3]) || overlaps(&area, &moved) {
+                continue;
+            }
+            others[3] = moved;
+            assert_eq!(route(&others).0, before);
+            kept += 1;
+        }
+        assert!(kept > 50, "enough of them were put to the test: {kept}");
+    }
 
     fn right(x: f32, y: f32) -> WireEnd {
         WireEnd {

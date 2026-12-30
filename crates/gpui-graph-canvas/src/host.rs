@@ -203,7 +203,8 @@ pub trait GraphCanvasHost: Sized + 'static {
     /// Optional host-specific fallback renderer for standard nodes when no consumer
     /// [`crate::NodePresenter`] in [`crate::NodePresenterRegistry`] claimed the node.
     ///
-    /// Returning `None` uses `gpui-graph-canvas`'s built-in standalone node renderer.
+    /// Returning `None` uses `gpui-graph-canvas`'s built-in standalone node renderer. A node outside
+    /// the view is not drawn, so this is no place to keep something going.
     fn render_host_node(
         &mut self,
         _args: &HostNodeRenderArgs<'_>,

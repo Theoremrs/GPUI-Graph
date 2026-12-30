@@ -24,6 +24,14 @@ pub(crate) struct CanvasFrame {
     pub anchors: BTreeMap<PortRef, PortAnchor>,
     pub wires: Vec<ResolvedWire>,
     pub unresolved: Vec<UnresolvedLink>,
+    pub scale: f32,
+}
+
+/// A port of a node that is not drawn, relative to the node and in canvas units.
+pub(crate) struct RestingPort {
+    key: PortKey,
+    rect: CanvasRect,
+    socket: bool,
 }
 
 pub(crate) type SharedFrame = Rc<RefCell<CanvasFrame>>;
@@ -36,6 +44,51 @@ pub(crate) struct PortAnchor {
 }
 
 impl CanvasFrame {
+    /// The ports of every node drawn in this frame, for the ones that go out of view next.
+    pub fn ports_by_node(&self) -> BTreeMap<PlacementId, Vec<RestingPort>> {
+        let mut ports: BTreeMap<PlacementId, Vec<RestingPort>> = BTreeMap::new();
+        let scale = self.scale.max(f32::EPSILON);
+        for (port, anchor) in &self.anchors {
+            let Some(node) = self.nodes.get(&port.placement_id) else {
+                continue;
+            };
+            ports
+                .entry(port.placement_id.clone())
+                .or_default()
+                .push(RestingPort {
+                    key: port.key.clone(),
+                    rect: CanvasRect::new(
+                        (anchor.rect.x - node.x) / scale,
+                        (anchor.rect.y - node.y) / scale,
+                        anchor.rect.width / scale,
+                        anchor.rect.height / scale,
+                    ),
+                    socket: anchor.socket,
+                });
+        }
+        ports
+    }
+
+    /// Put a node that is not drawn where its wires expect it.
+    pub fn rest_node(&mut self, id: &PlacementId, node: CanvasRect, ports: &[RestingPort]) {
+        for port in ports {
+            let rect = CanvasRect::new(
+                node.x + port.rect.x * self.scale,
+                node.y + port.rect.y * self.scale,
+                port.rect.width * self.scale,
+                port.rect.height * self.scale,
+            );
+            self.anchors.insert(
+                PortRef::new(id.clone(), port.key.clone()),
+                PortAnchor {
+                    rect,
+                    socket: port.socket,
+                },
+            );
+        }
+        self.nodes.insert(id.clone(), node);
+    }
+
     /// Where a wire attaches to `port`: its measured row or socket, on the edge that faces the
     /// wire. Falls back to an evenly spaced row when the presenter did not mark the port.
     pub fn attach(&self, port: &PortRef, fallback_y: f32) -> Option<(WireEnd, bool)> {

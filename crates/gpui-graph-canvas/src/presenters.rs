@@ -155,13 +155,18 @@ impl EdgePresenterRegistry {
         self.resolve(connection, owner, cx).0
     }
 
-    pub(crate) fn corners(&self, connection: &GraphConnection) -> Vec<CanvasPoint> {
+    /// The corners the presenter that claims the edge wants, if any.
+    pub(crate) fn corners(
+        &self,
+        connection: &GraphConnection,
+        owner: &GraphOwner,
+        cx: &App,
+    ) -> Vec<CanvasPoint> {
         self.presenters
             .iter()
             .rev()
-            .map(|presenter| presenter.corners(connection))
-            .find(|corners| !corners.is_empty())
-            .unwrap_or_default()
+            .find(|presenter| presenter.style(connection, owner, cx).is_some())
+            .map_or(Vec::new(), |presenter| presenter.corners(connection))
     }
 
     /// Stroke and decoration from the most recently registered presenter that claims the edge.

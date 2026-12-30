@@ -72,7 +72,8 @@ impl ViewportTransform {
 
     /// Convert a viewport-local screen delta into logical canvas coordinate delta.
     pub fn screen_delta_to_canvas(&self, dx_screen: f32, dy_screen: f32) -> (f32, f32) {
-        let z = self.zoom.max(MIN_ZOOM);
+        // Not limited to what a camera can do, since a minimap is further away than that.
+        let z = self.zoom.max(f32::EPSILON);
         (dx_screen / z, dy_screen / z)
     }
 }

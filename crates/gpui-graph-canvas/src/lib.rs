@@ -19,7 +19,7 @@ mod scaled;
 pub mod sheet;
 pub mod wires;
 
-pub use canvas_view::{CanvasChrome, GraphCanvasView, MinimapPresence, MinimapStyle};
+pub use canvas_view::{CanvasChrome, FrameWork, GraphCanvasView, MinimapPresence, MinimapStyle};
 pub use gestures::{DragBy, ScrollGesture};
 pub use host::{
     ActiveWorkSummary, CanvasCaption, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs, NodeMenu,

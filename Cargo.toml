@@ -28,6 +28,8 @@ tempfile.workspace = true
 [workspace]
 resolver = "2"
 members = ["crates/gpui-graph", "crates/gpui-graph-canvas"]
+# Measured on its own, see its README.
+exclude = ["crates/gpui-graph-bench"]
 
 [workspace.package]
 version = "1.0.0"

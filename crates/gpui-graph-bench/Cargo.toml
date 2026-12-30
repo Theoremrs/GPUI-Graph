@@ -1,0 +1,38 @@
+# A workspace of its own. Built together with the app, Cargo would add `test-support` and the other
+# GPUI backend to what is measured.
+[workspace]
+
+[package]
+name = "gpui-graph-bench"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Theoremrs/GPUI-Graph"
+publish = false
+description = "Benchmarks of gpui-graph-canvas through GPUI's real headless renderer."
+
+# On official GPUI, because gpui-fast 0.1.24 does not compile with `bench-support` unless
+# `test-support` is on as well, which would measure something else than what ships.
+[dependencies]
+bench_metrics = { package = "gpui_bench_metrics", version = "=0.3.0" }
+gpui = { version = "=0.3.0", default-features = false, features = ["bench-support"] }
+gpui-graph = { path = "../gpui-graph" }
+gpui-graph-canvas = { path = "../gpui-graph-canvas", default-features = false, features = ["upstream"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["assets", "component", "gpui-pre", "speech", "syntect", "x11", "web-threads"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["bench-support"] }
+
+[[bench]]
+name = "canvas"
+harness = false
+
+[[bin]]
+name = "churn-memory"
+path = "src/bin/churn_memory.rs"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+redundant_clone = "deny"
+
+[profile.release]
+strip = "symbols"

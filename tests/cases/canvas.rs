@@ -443,6 +443,304 @@ fn a_build_keeps_its_place_and_dragging_it_pans(cx: &mut TestAppContext) {
     assert_eq!(bench.chosen(cx), [build]);
 }
 
+#[gpui_kit::test]
+fn a_right_click_or_a_card_that_leaves_ends_a_drag(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let link_check = run("link-check");
+    let at = bench.grip(&link_check, cx);
+    let by = |x: f32, y: f32| at + point(px(x), px(y));
+    let held = Some(MouseButton::Left);
+    bench.with(cx, |_, window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_move(by(20.0, 10.0), held, cx);
+        window.pointer_down(by(20.0, 10.0), MouseButton::Right, cx);
+        window.pointer_up(by(20.0, 10.0), MouseButton::Right, cx);
+    });
+    let left = drawn(&bench, cx);
+    bench.with(cx, |_, window, cx| {
+        window.pointer_move(by(90.0, 60.0), held, cx);
+        window.pointer_up(by(90.0, 60.0), MouseButton::Left, cx);
+    });
+    assert_eq!(drawn(&bench, cx)[&link_check], left[&link_check]);
+
+    let at = bench.grip(&link_check, cx);
+    bench.with(cx, |_, window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_move(at + point(px(20.0), px(0.0)), held, cx);
+    });
+    let mut next = fleet();
+    next.runs.retain(|run| run.id != "link-check");
+    refresh_bench(&bench, next, cx);
+    let (before, camera) = (drawn(&bench, cx), bench.camera(cx));
+    bench.with(cx, |_, window, cx| {
+        window.pointer_move(at + point(px(200.0), px(90.0)), held, cx);
+        window.pointer_up(at + point(px(200.0), px(90.0)), MouseButton::Left, cx);
+    });
+    assert_eq!(drawn(&bench, cx), before);
+    assert_eq!(bench.camera(cx), camera);
+}
+
+#[gpui_kit::test]
+fn escape_works_again_after_a_chosen_build_has_left(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.toggle(MINI, cx);
+    let at = bench.grip(&Subject::Build(MINI.into(), "m1".into()), cx);
+    bench.click_at(at, Modifiers::default(), cx);
+    let at = bench.grip(&machine(MINI), cx);
+    bench.click_at(at, SHIFT, cx);
+    assert_eq!(bench.chosen(cx).len(), 2);
+    let mut next = fleet();
+    next.builds.remove(MINI);
+    refresh_bench(&bench, next, cx);
+    assert_eq!(bench.chosen(cx), [machine(MINI)]);
+    bench.press("escape", cx);
+    let open = bench.with(cx, |app, _, cx| app.read(cx).host().read(cx).open_queues());
+    assert!(open.is_empty(), "one press is enough");
+}
+
+// What a frame leaves out
+
+fn work(bench: &Bench, cx: &mut TestAppContext) -> gpui_graph_canvas::FrameWork {
+    bench.with(cx, |app, window, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |_, cx| cx.notify());
+        window.render_frame(cx);
+        canvas.read(cx).last_frame_work()
+    })
+}
+
+#[gpui_kit::test]
+fn a_frame_draws_what_can_be_seen_and_finds_only_changed_routes(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let everything = drawn(&bench, cx).len();
+    assert_eq!(
+        work(&bench, cx).nodes_drawn,
+        everything,
+        "all of it is in view"
+    );
+    let pan = |x: f32, y: f32, cx: &mut TestAppContext| {
+        bench.with(cx, |app, window, cx| {
+            let canvas = app.read(cx).canvas().clone();
+            canvas.update(cx, |canvas, cx| canvas.pan_by(x, y, cx));
+            window.render_frame(cx);
+        });
+    };
+    for _ in 0..5 {
+        pan(-3.3, 1.7, cx);
+        assert_eq!(
+            work(&bench, cx).routes_found,
+            0,
+            "a wire moves along with the camera"
+        );
+    }
+    for key in ["cmd--", "cmd--", "cmd-="] {
+        bench.with(cx, |_, window, cx| window.press(key, cx));
+        let found = work(&bench, cx).routes_found;
+        assert!(found < 3, "and grows with it: {found}");
+    }
+    bench.press("cmd-0", cx);
+    let wires = bench.with(cx, |app, _, cx| {
+        app.read(cx).canvas().read(cx).resolved_wires().len()
+    });
+    pan(-900.0, 0.0, cx);
+    let some = work(&bench, cx);
+    assert!(
+        0 < some.nodes_drawn && some.nodes_drawn < everything,
+        "{some:?}"
+    );
+    pan(-5000.0, 0.0, cx);
+    assert_eq!(work(&bench, cx).nodes_drawn, 0);
+    bench.with(cx, |app, _, cx| {
+        let canvas = app.read(cx).canvas().read(cx);
+        assert_eq!(
+            canvas.resolved_wires().len(),
+            wires,
+            "every wire is still there"
+        );
+        assert!(
+            canvas
+                .resolved_wires()
+                .iter()
+                .all(|wire| wire.ports_measured)
+        );
+        assert_eq!(canvas.node_bounds().len(), everything);
+    });
+
+    // One card moved: its own wire, and any that passes there.
+    bench.press("cmd-0", cx);
+    work(&bench, cx);
+    let at = bench.grip(&run("link-check"), cx);
+    bench.with(cx, |app, window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_move(at + point(px(12.0), px(30.0)), Some(MouseButton::Left), cx);
+        let moved = app
+            .read(cx)
+            .canvas()
+            .read(cx)
+            .last_frame_work()
+            .routes_found;
+        assert!(moved < wires, "{moved} of {wires}");
+        window.pointer_up(at + point(px(12.0), px(30.0)), MouseButton::Left, cx);
+    });
+}
+
+/// Every wire as drawn now, and again after finding all routes anew. Then every node and port, and
+/// again after drawing all nodes anew.
+fn assert_nothing_kept_is_wrong(bench: &Bench, step: usize, cx: &mut TestAppContext) {
+    type Look = (
+        Vec<(String, gpui_graph::WireRoute)>,
+        Vec<CanvasRect>,
+        Vec<CanvasRect>,
+    );
+    let look = |cx: &mut TestAppContext| -> Look {
+        bench.with(cx, |app, window, cx| {
+            window.render_frame(cx);
+            let canvas = app.read(cx).canvas().read(cx);
+            let wires = canvas.resolved_wires();
+            let ports = wires.iter().flat_map(|wire| [&wire.from, &wire.to]);
+            (
+                wires
+                    .iter()
+                    .map(|wire| (wire.connection_id.as_str().into(), wire.route.clone()))
+                    .collect(),
+                ports
+                    .map(|port| canvas.port_bounds(port).unwrap())
+                    .collect(),
+                canvas.node_bounds().into_values().collect(),
+            )
+        })
+    };
+    let kept = look(cx);
+    bench.with(cx, |app, _, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |canvas, cx| canvas.forget_routes(cx));
+    });
+    let found = look(cx);
+    for ((id, was), (_, is)) in kept.0.iter().zip(&found.0) {
+        assert_eq!(was, is, "{step}: {id}");
+    }
+
+    bench.with(cx, |app, window, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |canvas, cx| canvas.projection_changed(window, cx));
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+    });
+    let fresh = look(cx);
+    assert_eq!(kept.0.len(), fresh.0.len());
+    for (was, is) in kept
+        .1
+        .iter()
+        .zip(&fresh.1)
+        .chain(kept.2.iter().zip(&fresh.2))
+    {
+        let apart = (was.x - is.x).abs().max((was.y - is.y).abs());
+        assert!(apart < 1.5, "{step}: {was:?} {is:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_long_restless_session_draws_the_same_as_starting_over(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let mut seed = 5_u64;
+    let mut next = |below: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963);
+        (seed >> 33) % below
+    };
+    let mut runs = fleet().runs;
+    for step in 0..60 {
+        let (x, y) = (next(500) as f32 - 250.0, next(400) as f32 - 200.0);
+        match next(6) {
+            0 | 1 => bench.with(cx, |app, _, cx| {
+                let canvas = app.read(cx).canvas().clone();
+                canvas.update(cx, |canvas, cx| canvas.pan_by(x * 1.7, y * 1.7, cx));
+            }),
+            2 => {
+                let factor = [0.8, 1.25, 1.07][next(3) as usize];
+                bench.with(cx, |app, _, cx| {
+                    let canvas = app.read(cx).canvas().clone();
+                    canvas.update(cx, |canvas, cx| canvas.zoom_by(factor, cx));
+                });
+            }
+            3 => {
+                let subject = run(&runs[next(runs.len() as u64) as usize].id);
+                let card = bench.card(&subject, cx);
+                bench.with(cx, |app, _, cx| {
+                    let host = app.read(cx).host().clone();
+                    host.update(cx, |host, cx| {
+                        let canvas = host.active_canvas_id(cx).unwrap();
+                        let at = CanvasPoint::new(700.0 + x * 1.5, 400.0 + y * 1.8);
+                        host.move_placement(&canvas, &card, at, cx);
+                        host.finish_move(&canvas, &card, cx);
+                    });
+                });
+            }
+            4 => bench.toggle([MINI, BUILD, LAPTOP][next(3) as usize], cx),
+            _ => {
+                if next(2) == 0 && runs.len() > 4 {
+                    runs.remove(next(runs.len() as u64) as usize);
+                } else {
+                    runs.push(another_run(
+                        &format!("extra{step}"),
+                        [MINI, BUILD][next(2) as usize],
+                    ));
+                }
+                let mut fleet = fleet();
+                fleet.runs.clone_from(&runs);
+                bench.with(cx, |app, _, cx| {
+                    let host = app.read(cx).host().clone();
+                    host.update(cx, |host, cx| host.refresh(fleet, cx));
+                });
+            }
+        }
+        bench.rest(cx);
+        assert_nothing_kept_is_wrong(&bench, step, cx);
+        bench.rest(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn tab_brings_a_card_outside_the_view_into_it(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let shows = |bench: &Bench, cx: &mut TestAppContext| {
+        bench.with(cx, |app, window, cx| {
+            let canvas = app.read(cx).canvas().read(cx);
+            let focused = canvas.focused_placement(window)?;
+            let view = canvas.viewport_bounds().unwrap();
+            let node = canvas.node_bounds()[&focused];
+            let inside = view.contains(&point(px(node.x), px(node.y)))
+                && view.contains(&point(px(node.right()), px(node.bottom())));
+            Some((focused, inside))
+        })
+    };
+    bench.with(cx, |app, window, cx| {
+        window.activate_window();
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |canvas, cx| canvas.pan_by(-5000.0, 300.0, cx));
+        window.render_frame(cx);
+    });
+    cx.run_until_parked();
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        bench.press("tab", cx);
+        if let Some((focused, inside)) = shows(&bench, cx) {
+            assert!(inside, "{focused:?}");
+            seen.insert(focused);
+        }
+    }
+    assert!(
+        seen.len() > 10,
+        "Tab reaches cards wherever they are: {}",
+        seen.len()
+    );
+}
+
 // The highlight
 
 /// The colours of the wires to each machine's builds, and of all others.

@@ -1,6 +1,6 @@
-//! What the pointer and keyboard do on the canvas. The defaults follow React Flow.
+//! What the pointer and keyboard do on the canvas, after React Flow.
 //!
-//! - Drag a node to move it, or the plane to pan. Near an edge the camera follows a dragged node.
+//! - Drag a node to move it, by the part [`DragBy`] names, or the plane to pan. Near an edge the camera follows a dragged node.
 //! - Click the plane to clear the selection, double-click it to zoom in.
 //! - Shift-drag draws a selection box. Shift- or ⌘-click adds and removes nodes, and dragging or
 //!   nudging one of them moves them all.
@@ -8,6 +8,7 @@
 //!
 //! The host keeps one selected node, the one last chosen. The others exist only in this view.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use gpui_graph::{
@@ -206,11 +207,14 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             self.selection.clear();
         }
         self.select(placement_id, cx);
+        // A field inside the node that was pressed keeps the focus it took.
+        if drag || !window.default_prevented() {
+            self.focus_placement(placement_id, window, cx);
+            window.prevent_default();
+        }
         if !drag {
             return;
         }
-        self.focus_placement(placement_id, window, cx);
-        window.prevent_default();
         let at = self.local_viewport_point(event.position);
         if !self.host.read(cx).is_draggable(placement_id, cx) {
             self.hold(Gesture::Pan { on_plane: false }, at);
@@ -261,7 +265,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
     }
 
     /// One selected node is the host's alone.
-    fn keep_only_several(&mut self) {
+    pub(crate) fn keep_only_several(&mut self) {
         if self.selection.len() < 2 {
             self.selection.clear();
         }
@@ -426,8 +430,23 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         }
     }
 
-    /// Finish the press. `seen` is false when the button came up somewhere else.
-    fn release(&mut self, seen: bool, cx: &mut Context<Self>) {
+    /// Nodes that went away while they were dragged are not dragged any more.
+    pub(crate) fn let_go_of_absent(&mut self, present: &BTreeSet<&PlacementId>) {
+        if let Some(Press {
+            gesture: Gesture::Move { nodes, .. },
+            ..
+        }) = &mut self.press
+        {
+            nodes.retain(|(id, _)| present.contains(id));
+            if nodes.is_empty() {
+                self.press = None;
+            }
+        }
+    }
+
+    /// Finish the press. `seen` is false when the button came up somewhere else, or when something
+    /// else came in between.
+    pub(crate) fn release(&mut self, seen: bool, cx: &mut Context<Self>) {
         let Some(Press {
             gesture, moving, ..
         }) = self.press.take()
@@ -547,22 +566,25 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut focused_node = None;
-        if self.chrome.focusable_nodes {
-            focused_node = self.focused_placement(window);
-            // Keys typed into a control inside a node belong to that control.
-            if focused_node.is_none() && !self.focus_handle.is_focused(window) {
-                return;
-            }
-            if let Some(placement_id) = &focused_node
-                && event.keystroke.key == "enter"
-            {
-                self.host.update(cx, |host, cx| {
-                    host.activate_placement(placement_id, window, cx);
-                });
-                cx.stop_propagation();
-                return;
-            }
+        let focused_node = self.focused_placement(window);
+        // Keys typed into a control inside a node or an overlay belong to that control, and
+        // shortcuts to whoever bound them.
+        let held = event.keystroke.modifiers;
+        if focused_node.is_none() && !self.focus_handle.is_focused(window)
+            || held.control
+            || held.platform
+            || held.alt
+        {
+            return;
+        }
+        if let Some(placement_id) = &focused_node
+            && event.keystroke.key == "enter"
+        {
+            self.host.update(cx, |host, cx| {
+                host.activate_placement(placement_id, window, cx);
+            });
+            cx.stop_propagation();
+            return;
         }
         let step = if event.keystroke.modifiers.shift {
             20.0_f32

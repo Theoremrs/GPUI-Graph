@@ -43,7 +43,7 @@ pub use registry::{
 };
 pub use routing::{
     EdgeRouting, PortSide, RoutingMetrics, WireEnd, WireRoute, WireSegment, assign_trunks,
-    free_width_at, place_label, route_through, route_wire,
+    free_width_at, place_label, route_through, route_wire, route_wire_within,
 };
 pub use store::{
     CanvasStore, CanvasesState, ExecutionOwner, ExecutionsState, FileCanvasStore,
