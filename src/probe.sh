@@ -126,7 +126,7 @@ session_is_current() {
       birth=${started#linux:}
       awk -v seen="$1" -v boot="${birth%:*}" -v ticks="${birth#*:}" -v hz="$hz" '
         BEGIN { exit !(boot ~ /^[0-9]+$/ && ticks ~ /^[0-9]+$/ && hz > 0 &&
-                       seen ~ /^[0-9]+$/ && seen >= boot * 1000 + ticks * 1000 / hz) }';;
+                       seen ~ /^[0-9]+$/ && seen >= (boot + 1) * 1000 + (ticks + 1) * 1000 / hz) }';;
     mac:*)
       birth=$(date -j -f '%Y-%b-%dT%H:%M:%S' "${started#mac:}" +%s 2>/dev/null) || return 1
       awk -v seen="$1" -v birth="$birth" '
