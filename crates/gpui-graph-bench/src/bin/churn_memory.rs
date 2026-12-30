@@ -3,9 +3,9 @@
 //! Default checkpoints: 0, 1000, and 5000 churn steps on `fan_out`.
 //!
 //! Examples:
-//!   cargo run --release -p gpui-graph-bench --bin churn-memory
-//!   cargo run --release -p gpui-graph-bench --bin churn-memory -- --topology four_queues
-//!   cargo run --release -p gpui-graph-bench --bin churn-memory -- --smoke
+//!   cargo run --release --locked --bin churn-memory
+//!   cargo run --release --locked --bin churn-memory -- --topology four_queues
+//!   cargo run --release --locked --bin churn-memory -- --smoke
 
 use std::io::Write as _;
 use std::time::Duration;

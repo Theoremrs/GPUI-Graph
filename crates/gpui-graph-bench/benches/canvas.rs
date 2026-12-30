@@ -1,20 +1,70 @@
-//! Production-shaped headless GPUI benchmarks for [`gpui_graph_canvas::GraphCanvasView`].
+//! Benchmarks of [`gpui_graph_canvas::GraphCanvasView`] in a headless window.
 //!
-//! Run smoke check (all 20 scenarios x topologies, 1 iteration each):
-//!   cargo bench -p gpui-graph-bench --bench canvas -- --test
+//! ```sh
+//! cargo bench --locked --bench canvas -- --test
+//! cargo bench --locked --bench canvas -- pan/topology/dense
+//! ```
 //!
-//! Run a single group or topology:
-//!   cargo bench -p gpui-graph-bench --bench canvas -- pan/topology/dense
-//!   BENCH_MEASUREMENT=foreground-instructions cargo bench -p gpui-graph-bench --bench canvas -- pan
+//! With `GRAPH_WORK=1`, also how many nodes each frame drew and how many routes it had to find.
 
 use gpui::BenchAppContext;
 use gpui_graph::{CanvasPoint, ViewportTransform};
 use gpui_graph_bench::harness::{assert_canvas_invariants, mount_canvas};
 use gpui_graph_bench::topologies::TopologyKind;
-use gpui_graph_canvas::GraphCanvasHost as _;
+use gpui_graph_canvas::{FrameWork, GraphCanvasHost as _};
 
 fn topologies() -> [TopologyKind; 4] {
     TopologyKind::ALL
+}
+
+/// How much of the graph the frames of a scenario had to work out again.
+struct Work {
+    scenario: &'static str,
+    topology: TopologyKind,
+    started: bool,
+    frames: usize,
+    nodes_drawn: usize,
+    routes_found: usize,
+}
+
+impl Work {
+    fn new(scenario: &'static str, topology: TopologyKind) -> Self {
+        Self {
+            scenario,
+            topology,
+            started: false,
+            frames: 0,
+            nodes_drawn: 0,
+            routes_found: 0,
+        }
+    }
+
+    /// Take in the frame before the current one. The first was drawn before the scenario began.
+    fn add(&mut self, frame: FrameWork) {
+        if !std::mem::replace(&mut self.started, true) {
+            return;
+        }
+        self.frames += 1;
+        self.nodes_drawn += frame.nodes_drawn;
+        self.routes_found += frame.routes_found;
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        if self.frames == 0 || std::env::var_os("GRAPH_WORK").is_none() {
+            return;
+        }
+        let per_frame = |total: usize| total as f64 / self.frames as f64;
+        println!(
+            "work {}/{}: {:.1} nodes drawn and {:.1} routes found per frame, over {} frames",
+            self.scenario,
+            self.topology,
+            per_frame(self.nodes_drawn),
+            per_frame(self.routes_found),
+            self.frames,
+        );
+    }
 }
 
 /// 1. `pan`: each iteration pans the camera by a few pixels, oscillating back and forth.
@@ -22,7 +72,9 @@ fn topologies() -> [TopologyKind; 4] {
 fn pan(topology: &TopologyKind, cx: &mut BenchAppContext) {
     let mounted = mount_canvas(*topology, ViewportTransform::new(0.0, 0.0, 1.0), cx);
     let mut step = 0usize;
+    let mut work = Work::new("pan", *topology);
     cx.bench_renderer(mounted.view.clone(), |view, _window, cx| {
+        work.add(view.last_frame_work());
         let dir = if (step / 10).is_multiple_of(2) {
             1.0
         } else {
@@ -42,7 +94,9 @@ fn zoom(topology: &TopologyKind, cx: &mut BenchAppContext) {
     // Starts at 0.74 (FullDetail), steps down 6x by 0.96 to ~0.58 (CompactSummary), then back up.
     let mounted = mount_canvas(*topology, ViewportTransform::new(0.0, 0.0, 0.74), cx);
     let mut step = 0usize;
+    let mut work = Work::new("zoom", *topology);
     cx.bench_renderer(mounted.view.clone(), |view, _window, cx| {
+        work.add(view.last_frame_work());
         let factor = if (step / 6).is_multiple_of(2) {
             0.96_f32
         } else {
@@ -65,7 +119,9 @@ fn drag(topology: &TopologyKind, cx: &mut BenchAppContext) {
     let (step_dx, step_dy) = mounted.meta.drag_step_delta;
     let mut step = 0usize;
 
+    let mut work = Work::new("drag", *topology);
     cx.bench_renderer(mounted.view.clone(), |view, _window, cx| {
+        work.add(view.last_frame_work());
         let phase = step % 20;
         let offset = if phase < 10 {
             (phase + 1) as f32
@@ -89,7 +145,9 @@ fn drag(topology: &TopologyKind, cx: &mut BenchAppContext) {
 #[gpui::bench(fps = 120, inputs = topologies(), input_name = "topology", group = "idle")]
 fn idle(topology: &TopologyKind, cx: &mut BenchAppContext) {
     let mounted = mount_canvas(*topology, ViewportTransform::new(0.0, 0.0, 1.0), cx);
-    cx.bench_renderer(mounted.view.clone(), |_view, _window, cx| {
+    let mut work = Work::new("idle", *topology);
+    cx.bench_renderer(mounted.view.clone(), |view, _window, cx| {
+        work.add(view.last_frame_work());
         cx.notify();
     });
     cx.settle();
@@ -101,7 +159,9 @@ fn idle(topology: &TopologyKind, cx: &mut BenchAppContext) {
 #[gpui::bench(fps = 120, inputs = topologies(), input_name = "topology", group = "churn")]
 fn churn(topology: &TopologyKind, cx: &mut BenchAppContext) {
     let mounted = mount_canvas(*topology, ViewportTransform::new(0.0, 0.0, 1.0), cx);
+    let mut work = Work::new("churn", *topology);
     cx.bench_renderer(mounted.view.clone(), |view, _window, cx| {
+        work.add(view.last_frame_work());
         view.host().update(cx, |host, cx| {
             host.churn_one(cx);
         });

@@ -1,6 +1,6 @@
 # GPUI Graph
 
-Build native graphs in Rust. [gpui-graph](crates/gpui-graph) stores typed objects, relationships and placements. [gpui-graph-canvas](crates/gpui-graph-canvas) measures ports, routes wires and handles selection, dragging, zoom and keyboard focus. Start with [two nodes and a wire](crates/gpui-graph-canvas/examples/two_nodes.rs) or see how Fleet supplies its own cards and behavior.
+Build native graphs in Rust. [gpui-graph](crates/gpui-graph) stores typed objects, relationships and placements. [gpui-graph-canvas](crates/gpui-graph-canvas) measures ports, routes wires and handles selection, dragging, zoom, menus and keyboard focus the way [React Flow](https://reactflow.dev) does. Start with [two nodes and a wire](crates/gpui-graph-canvas/examples/two_nodes.rs) or see how Fleet supplies its own cards and behavior.
 
 ## Fleet, the sample app
 
@@ -34,6 +34,32 @@ Zoom out with **⌘−** to see exceptions and summaries in place of charts. Use
 
 ![Compact History view. Two search runs on different machines converge on the same sample branch. The offline rig’s revision is unverified.](docs/history.png)
 
+### See what a machine is building
+
+Right-click a machine and choose **Show Build Queue**, or select it and press **⌘B**. Every build becomes a card of its own, connected to the machine. The nearest one is next. The machine, its builds and their connections light up together while the other wires step back.
+
+![The Mac mini and its five waiting builds are outlined in green and connected by one rail. The other machines and runs keep their places.](docs/build-queue.png)
+
+A build that is compiling stands first, in blue. A small mark shows that a build is held back, for example until there is disk space. Builds that leave the queue leave the canvas, and the others move up. When a machine goes silent, its last known queue stays with dashed outlines. Any number of machines can show their queues. **Esc** hides the highlighted one, and the last to go gives you back the view you had.
+
+Turn the highlight off or pick its color in **Settings** (**⌘,**). To see a queue change, replay two builds that wait for disk space while a later one goes ahead:
+
+```sh
+cargo run --locked -- --replay tests/fixtures/full-disk.json
+```
+
+### Move around
+
+| To | Do this |
+| --- | --- |
+| Pan | Drag the canvas, or scroll with two fingers |
+| Zoom | Pinch, turn a mouse wheel, hold **⌘** and scroll, or double-click the canvas |
+| Move a card | Drag it from anywhere, or use the arrow keys (**Shift** for larger steps) |
+| Select several cards | **⌘**- or **Shift**-click them, or hold **Shift** and draw a box |
+| Clear the selection | Click the canvas |
+
+Dragging a card to the edge moves the canvas along. Settings decides whether scrolling pans or zooms. Two things differ from React Flow. A card dropped on another one moves beside it, and a build cannot be moved, because its place says when its turn comes.
+
 ### What the connections mean
 
 - **Sample.** The five machines, runs and conversations are [invented](src/fixture.rs). History uses [explicit checkout records](src/history.rs) for the same run IDs. A shared branch proves neither a shared commit nor a dependency. The dashed path marks missing contact with the bench rig.
@@ -42,7 +68,7 @@ Zoom out with **⌘−** to see exceptions and summaries in place of charts. Use
 
 ## Use the canvas outside Fleet
 
-The [two-node host](crates/gpui-graph-canvas/examples/two_nodes.rs) uses the public graph and canvas APIs, built-in cards and an in-memory graph. Drag a card to see its wire follow. Add `-- --verify` to render, check both cards and their connection, and exit.
+The [two-node host](crates/gpui-graph-canvas/examples/two_nodes.rs) uses the public graph and canvas APIs, built-in cards and an in-memory graph. Drag a card to see its wire follow. Hosts can add a [menu](crates/gpui-graph-canvas/src/host.rs) to a node or to the canvas, animate a move and choose the corners of a wire. A host that builds on one backend should set `default-features = false`, or Cargo builds both. Add `-- --verify` to render, check both cards and their connection, and exit.
 
 ```sh
 cargo run --locked -p gpui-graph-canvas --example two_nodes
@@ -62,7 +88,7 @@ cargo run --locked --no-default-features --features upstream -- --verify
 cargo run --locked --no-default-features --features upstream -- --verify --compact
 ```
 
-The checks cover the decisions behind the captions, camera return, keyboard focus and measured wire geometry. The local process probe test is skipped by default. For routing costs and limits, see [measurements and methodology](docs/performance.md).
+The checks cover the decisions behind the captions, camera return, keyboard focus and measured wire geometry. The local process probe test is skipped by default. For frame times, routing costs and limits, see [measurements and methodology](docs/performance.md).
 
 The app uses IBM Plex Sans when available. Install that font for captures and FFmpeg for video. These commands use only the built-in sample.
 

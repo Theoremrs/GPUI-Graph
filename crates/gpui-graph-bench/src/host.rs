@@ -216,7 +216,9 @@ impl BenchHost {
         let palette = CanvasPalette::of(cx);
         let compact = args.detail_level == SemanticDetailLevel::CompactSummary;
         let card = match spec.kind {
-            CardKind::Hub => render_hub_card(spec, args.node, args.is_selected, compact, &palette, cx),
+            CardKind::Hub => {
+                render_hub_card(spec, args.node, args.is_selected, compact, &palette, cx)
+            }
             CardKind::Medium => {
                 render_medium_card(spec, args.node, args.is_selected, compact, &palette, cx)
             }
@@ -250,6 +252,11 @@ impl GraphCanvasHost for BenchHost {
         self.cards
             .get(&placement.placement_id)
             .map(|spec| spec.kind.size())
+    }
+
+    /// These cards never change once they are there.
+    fn looks(&self, _: &App) -> Option<u64> {
+        Some(0)
     }
 
     fn external_status(&self, target: &PlacementTarget, _: &App) -> ExternalStatus {
@@ -523,11 +530,7 @@ fn render_medium_card(
                 v_flex()
                     .flex_shrink_0()
                     .items_end()
-                    .child(
-                        div()
-                            .line_height(rems(1.0625))
-                            .child(spec.metric.clone()),
-                    )
+                    .child(div().line_height(rems(1.0625)).child(spec.metric.clone()))
                     .child(quiet_text(spec.status.clone(), palette)),
             )
         });
@@ -537,7 +540,12 @@ fn render_medium_card(
         .selected(selected)
         .child(node.drag_area(body))
         .when(node.is_connected(&PortKey::Assignment), |sheet| {
-            sheet.child(socket(node, PortKey::Assignment, NodeTone::Neutral, palette))
+            sheet.child(socket(
+                node,
+                PortKey::Assignment,
+                NodeTone::Neutral,
+                palette,
+            ))
         })
         .when(node.is_connected(&PortKey::Provider), |sheet| {
             sheet.child(socket(node, PortKey::Provider, NodeTone::Neutral, palette))
@@ -584,7 +592,12 @@ fn render_small_card(
         .selected(selected)
         .child(node.drag_area(body))
         .when(node.is_connected(&PortKey::Assignment), |sheet| {
-            sheet.child(socket(node, PortKey::Assignment, NodeTone::Neutral, palette))
+            sheet.child(socket(
+                node,
+                PortKey::Assignment,
+                NodeTone::Neutral,
+                palette,
+            ))
         })
         .when(node.is_connected(&PortKey::Provider), |sheet| {
             sheet.child(socket(node, PortKey::Provider, NodeTone::Neutral, palette))

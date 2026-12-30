@@ -40,8 +40,19 @@ cargo run --locked -- --discover > local/discovered.json
 - Agent processes and the combined resource use of their descendants. Resident memory may double-count shared pages.
 - Working folders, branches and the busiest child process when available.
 - Claude Code session names, activity and status when its session index is available.
+- The machine's [build queue](#build-queues) when it runs Theorem's build scheduler.
 
 The probe does not return full command lines. The login and process namespace determine which sessions are visible. Folder names, branch names, session titles, hosts and screenshots may still reveal private work. Keep these files outside version control.
+
+### Build queues
+
+If `theorem-build` is installed on a machine, the probe asks it for its status with `--json status`. With releases that support it, `--local` makes sure the machine answers for itself. This uses the scheduler's own read command, which may tidy up expired tickets as it always does. Fleet cannot start, stop or reorder a build.
+
+A filter runs on the machine and passes on only the scheduler's handle for each build, its place, whether it waits for disk space, and the name of its Git repository. Commands, folders, owners and process IDs stay there. The status contains no build names. A build without a repository name appears as **Cargo build** or **Build**.
+
+The readings above do not depend on the scheduler. If it is missing, answers with something else or takes longer than five seconds, the machine still reports and its card says **Build queue unavailable**. A queue Fleet has read before stays visible as **Build queue may be out of date**.
+
+The probe runs in a login's plain `sh`. If the scheduler's state is in another place set only in an interactive shell profile, such as `THEOREM_BUILD_ROOT`, the probe reads the default place instead.
 
 ## Read a JSON snapshot
 
@@ -68,6 +79,18 @@ cargo run --locked -- --live local/readings.json
   }]
 }
 ```
+
+A machine can carry the scheduler's own status under `builds`, with an optional `name` for each entry. See the [replay](../tests/fixtures/full-disk.json) for complete examples.
+
+```json
+"builds": {
+  "running": [{"slot": 0, "handle": "sched7", "check": "cargo", "name": "Search"}],
+  "waiting": [{"sequence": 8, "handle": "sched8", "check": "cargo", "waiting_for": "disk"}],
+  "read_at_ms": 1700000000000
+}
+```
+
+Without `read_at_ms` there is no telling whether the queue still holds, so it is shown as possibly out of date.
 
 Give machines and runs stable, nonempty IDs, unique within each group. The run ID `queue` is reserved. Omit missing measurements. Readings older than 60 seconds no longer support a placement recommendation. After ten minutes of silence Fleet treats a machine as offline. The [reader](../src/live.rs) and [decision rules](../src/telemetry.rs) describe the full behavior.
 
