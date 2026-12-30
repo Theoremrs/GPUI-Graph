@@ -102,12 +102,15 @@ The synthetic rows have few local obstructions. Dense clusters can cost more. A 
 
 ## Drawn machines
 
-Fleet draws each machine as an image of the device. Drawing the sample fleet on the CPU, without the GPU, in millions of cycles per frame (median of five interleaved runs, release build, GPUI Fast 0.1.24):
+Fleet draws each machine as a solid object, from geometry it works out itself. These are millions of CPU cycles for one frame of the sample fleet, without the GPU (median of five runs, release build, GPUI Fast 0.1.24, on a busy M1). "Cards" is commit `99f69ad`, which showed machines as cards with charts.
 
-| Frame | Cards | Drawings |
+| Frame | Cards | Machines |
 | --- | ---: | ---: |
-| Nothing moved | 4.5 | 6.1 |
-| Pan | 6.2 | 6.7 |
-| Zoom | 9.4 | 8.3 |
+| Nothing moved | 4.5 | 6.4 |
+| Pan | 6.2 | 7.2 |
+| Zoom | 9.4 | 8.8 |
+| One machine opens or closes | | 15.6 |
 
-Zooming is cheaper because there is less text to draw at each size. A drawing is rasterised once for each of three sizes, on the main thread. That took 1 to 9 ms a drawing on a busy M1, so the first frame at a new size is slower.
+Ten million cycles take about 3 ms on this processor. Zooming is no dearer because there is less text to draw at each size.
+
+A machine at rest is one image. It is rasterised once for each of three sizes, on the main thread, which took 1 to 7 ms a machine. The first frame at a new size is slower by that much. While a machine opens, only the part that moves is rasterised for each frame. That took 0.3 to 1.2 ms on average.
