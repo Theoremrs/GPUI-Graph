@@ -30,7 +30,7 @@ cargo run --locked
 3. Press **⌘2** for **History**. Follow the highlighted run to `search/index-v2`. **Compare index speed** on the offline rig also reaches that branch. Only the build server reported commit `3f82b7a`. Press **Enter** to inspect the selected conversation and **Esc** to close it.
 4. From the History canvas, press **Esc** or **⌘1** for **Machines**. Your selection and camera return. Press **⌘P** to preview the tests. The Mac mini would have 15.8 GB left. Click **Build the docs** to compare a smaller job.
 
-Each machine is a drawing of the device, and says something only when it needs you. A screen shows that machine's own CPU history. Point at a machine to fill it in and read its CPU, memory and disk. Click to keep it filled in, or double-click to open it.
+Each machine is drawn as the device it is, and says something only when it needs you. A screen shows that machine's own CPU history. Point at a machine and part of it moves: the Mac mini lifts its lid, the server slides out a tray. A tooltip has its CPU, memory and disk. Click to choose a machine, or double-click to open it.
 
 Zoom out with **⌘−** for larger names and shorter run cards. Use **⌘=** to zoom in, **⌘0** to fit, **Tab** and **Enter** to inspect a card, and **Esc** to step back. For a smaller light window run `cargo run --locked -- --compact --theme light`.
 
@@ -38,9 +38,9 @@ Zoom out with **⌘−** for larger names and shorter run cards. Use **⌘=** to
 
 ### See what a machine is building
 
-Right-click a machine and choose **Show Build Queue**, or select it and press **⌘B**. Every build becomes a card of its own, connected to the machine. The nearest one is next. The machine fills in, its builds and their connections light up, and the other wires step back.
+Right-click a machine and choose **Show Build Queue**, or select it and press **⌘B**. Every build becomes a card of its own, connected to the machine. The nearest one is next. The machine opens up, its builds and their connections light up, and the other wires step back.
 
-![The Mac mini is filled in. One green rail connects it to its five waiting builds. The other machines and runs keep their places.](docs/build-queue.png)
+![The Mac mini has its lid raised. One green rail connects it to its five waiting builds. The other machines and runs keep their places.](docs/build-queue.png)
 
 A build that is compiling stands first, in blue. A small mark shows that a build is held back, for example until there is disk space. Builds that leave the queue leave the canvas, and the others move up. When a machine goes silent, its last known queue stays with dashed outlines. Any number of machines can show their queues. **Esc** hides the highlighted one, and the last to go gives you back the view you had.
 
@@ -105,4 +105,4 @@ If a build launcher selects an older compiler, run the pinned tools directly fro
 PATH="$(dirname "$(rustup which rustc)"):$PATH" cargo run --locked
 ```
 
-The treatment of estimated CPU and available memory follows [orca-fleet-monitor](https://github.com/mswdev/orca-fleet-monitor). [MIT license](LICENSE).
+The treatment of estimated CPU and available memory follows [orca-fleet-monitor](https://github.com/mswdev/orca-fleet-monitor). The projection behind the [machines](src/hardware.rs) follows [Hairline](https://github.com/lucasmarkes/hairline) by Lucas Marques ([license](LICENSE-Hairline.txt)). [MIT license](LICENSE).

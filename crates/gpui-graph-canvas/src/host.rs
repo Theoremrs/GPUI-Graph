@@ -45,6 +45,25 @@ pub struct CanvasCaption {
     pub text: String,
     /// Top-left corner in canvas units; moves and scales with the camera.
     pub position: CanvasPoint,
+    /// The position is the middle of the top edge instead.
+    pub centred: bool,
+}
+
+impl CanvasCaption {
+    pub fn new(text: impl Into<String>, position: CanvasPoint) -> Self {
+        Self {
+            text: text.into(),
+            position,
+            centred: false,
+        }
+    }
+
+    pub fn centred(text: impl Into<String>, position: CanvasPoint) -> Self {
+        Self {
+            centred: true,
+            ..Self::new(text, position)
+        }
+    }
 }
 
 /// Fills a node's context menu each time it opens.

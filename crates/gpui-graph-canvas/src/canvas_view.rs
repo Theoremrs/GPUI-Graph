@@ -1159,13 +1159,17 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             .into_iter()
             .map(|caption| {
                 let at = self.transform.canvas_to_screen(caption.position);
-                div()
+                h_flex()
                     .absolute()
                     .left(px(at.x))
                     .top(px(at.y))
+                    // Text that is wider than nothing sticks out equally on both sides.
+                    .when(caption.centred, |line| line.w(px(0.0)).justify_center())
                     .child(scaled(
                         zoom,
                         div()
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
                             .text_size(rems(0.75))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(ink)

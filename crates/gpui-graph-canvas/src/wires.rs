@@ -284,6 +284,36 @@ fn on_screen(
     }
 }
 
+/// Let a route begin and end that much further inside its nodes.
+fn extended(
+    mut route: WireRoute,
+    from: WireEnd,
+    from_depth: f32,
+    to: WireEnd,
+    to_depth: f32,
+) -> WireRoute {
+    let inwards = |side: PortSide, depth: f32| match side {
+        PortSide::Left => depth,
+        PortSide::Right => -depth,
+    };
+    if from_depth > 0.0 {
+        let edge = route.start;
+        route.start.x += inwards(from.side, from_depth);
+        if !matches!(route.segments.first(), Some(WireSegment::Line(_))) {
+            route.segments.insert(0, WireSegment::Line(edge));
+        }
+    }
+    if to_depth > 0.0 {
+        let mut end = route.end();
+        end.x += inwards(to.side, to_depth);
+        match route.segments.last_mut() {
+            Some(WireSegment::Line(last)) => *last = end,
+            _ => route.segments.push(WireSegment::Line(end)),
+        }
+    }
+    route
+}
+
 /// A rectangle that holds the whole route.
 fn hull(route: &WireRoute) -> CanvasRect {
     let (mut lo, mut hi) = (route.start, route.start);
@@ -391,6 +421,13 @@ impl WireLabelLayer {
                     (on_screen(route, scale, camera, from, to), None)
                 }
             };
+            let route = extended(
+                route,
+                from,
+                frame.depth(&spec.from),
+                to,
+                frame.depth(&spec.to),
+            );
             resolved.push(ResolvedWire {
                 connection_id: spec.connection_id.clone(),
                 from: spec.from.clone(),

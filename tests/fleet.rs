@@ -17,6 +17,8 @@ mod collect;
 mod delta;
 #[path = "../src/fixture.rs"]
 mod fixture;
+#[path = "../src/hardware.rs"]
+mod hardware;
 #[path = "../src/history.rs"]
 mod history;
 #[path = "../src/host.rs"]
@@ -410,7 +412,7 @@ fn a_window_resized_while_a_machine_is_open_shows_the_whole_fleet_again(cx: &mut
 fn wires_stay_right_angled_and_clear_of_cards_wherever_a_card_is_moved(cx: &mut TestAppContext) {
     let bench = Bench::open(WIDE, cx);
     // Behind its machine, between two others, and far below.
-    for (x, y) in [(60.0, 420.0), (700.0, 640.0), (980.0, 900.0)] {
+    for (x, y) in [(60.0, 420.0), (700.0, 531.0), (980.0, 900.0)] {
         bench.with(cx, |app, _, cx| {
             let host = app.read(cx).host().clone();
             host.update(cx, |host, cx| {

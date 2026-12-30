@@ -105,7 +105,13 @@ impl CanvasFrame {
         };
         let point = match anchor {
             Some(anchor) if anchor.socket => {
-                CanvasPoint::new(edge_of(&anchor.rect), anchor.rect.center().y)
+                // Routes begin at the edge of the node at the latest. See `depth`.
+                let (socket, node) = (edge_of(&anchor.rect), edge_of(node));
+                let x = match side {
+                    PortSide::Left => socket.min(node),
+                    PortSide::Right => socket.max(node),
+                };
+                CanvasPoint::new(x, anchor.rect.center().y)
             }
             Some(anchor) => CanvasPoint::new(edge_of(node), anchor.rect.center().y),
             None => CanvasPoint::new(
@@ -114,6 +120,21 @@ impl CanvasFrame {
             ),
         };
         Some((WireEnd { point, side }, anchor.is_some()))
+    }
+
+    /// How far a socket is inside its node. A wire goes on for that much, underneath the node.
+    pub fn depth(&self, port: &PortRef) -> f32 {
+        let (Some(node), Some(anchor)) =
+            (self.nodes.get(&port.placement_id), self.anchors.get(port))
+        else {
+            return 0.0;
+        };
+        let depth = if port.key.is_incoming() {
+            anchor.rect.x - node.x
+        } else {
+            node.right() - anchor.rect.right()
+        };
+        if anchor.socket { depth.max(0.0) } else { 0.0 }
     }
 }
 
@@ -170,8 +191,9 @@ impl NodeHandle {
     }
 
     /// Mark the element this is added to as a socket for `key` that the presenter draws itself.
-    /// Wires end at its outer side, and halfway down. That side belongs on the edge of the node or
-    /// beyond it, because no wire can leave from inside its own node. [`crate::socket`] is the ready-made one.
+    /// Wires end at its outer side, and halfway down. A socket inside the node is reached in a
+    /// straight line underneath it, for nodes that do not fill their own rectangle.
+    /// [`crate::socket`] is the ready-made one.
     pub fn socket_anchor(&self, key: PortKey) -> impl IntoElement + use<> {
         self.record(key, true)
     }

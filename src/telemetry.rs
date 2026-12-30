@@ -99,11 +99,22 @@ pub enum Kind {
 }
 
 impl Kind {
+    #[cfg(test)]
+    pub const ALL: [Self; 5] = [
+        Self::Laptop,
+        Self::Desktop,
+        Self::Server,
+        Self::Runner,
+        Self::Rig,
+    ];
+
     pub fn named(name: &str) -> Option<Self> {
         match name {
             "laptop" => Some(Self::Laptop),
             "desktop" => Some(Self::Desktop),
             "server" => Some(Self::Server),
+            "runner" => Some(Self::Runner),
+            "rig" => Some(Self::Rig),
             _ => None,
         }
     }

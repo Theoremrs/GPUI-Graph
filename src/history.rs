@@ -211,10 +211,7 @@ impl History {
             (RUNS, "Runs · last conversation update"),
             (BRANCH, "Branch · sample checkout"),
         ]
-        .map(|(x, text)| CanvasCaption {
-            text: text.into(),
-            position: CanvasPoint::new(x, 24.),
-        })
+        .map(|(x, text)| CanvasCaption::new(text, CanvasPoint::new(x, 24.)))
         .into()
     }
 

@@ -9,6 +9,7 @@ mod collect;
 mod delta;
 mod film;
 mod fixture;
+mod hardware;
 mod history;
 mod host;
 mod live;

@@ -1,10 +1,8 @@
-//! A machine on the canvas: a drawing of the device, with its name below.
+//! A machine on the canvas: the device itself, with its name below.
 //!
-//! Drawings are line work until a machine is pointed at or chosen, when a graphite finish fades in.
-//! Both finishes share one outline, so neither changes a size, a port or a wire. The screens show
-//! the machine's own CPU history. Nothing else in a drawing is a reading.
-//!
-//! Lengths are canvas units, measured from the middle of the line between the two jacks.
+//! It is line work until it is pointed at or chosen. Then one part of it moves on a spring, and it
+//! turns to graphite. Neither changes its size, its ports or its wires. The screens show the
+//! machine's own CPU history. Nothing else in a drawing is a reading.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,107 +14,49 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Global, Hsla, ImageSource, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, RenderImage, SharedString, StatefulInteractiveElement as _,
-    Styled as _, canvas, div, img, point, prelude::FluentBuilder as _, rems, rgb,
+    AnyElement, App, Context, Div, Global, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, Point, RenderImage, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, img, point,
+    prelude::FluentBuilder as _, rems, rgb,
 };
 
-use crate::host::FleetHost;
+use crate::hardware::{self, Part, Screen};
+use crate::host::{FleetHost, Subject};
 use crate::look::strained;
-use crate::telemetry::{self, Fit, Kind, Machine, Strain, ago, gb};
+use crate::telemetry::{self, Fit, Kind, Machine, Reading, Strain, ago, gb};
 
-/// The column machines stand in. Narrower devices are centred in it.
-pub const COLUMN_WIDTH: f32 = 188.0;
-/// Every drawing is on a sheet of this size, with its jacks level with [`SHEET_PORT`].
-const SHEET: (f32, f32) = (244.0, 164.0);
-const SHEET_PORT: f32 = 80.0;
-const JACK: (f32, f32) = (11.0, 8.0);
+/// The column machines stand in. Narrower ones are centred in it.
+pub const COLUMN_WIDTH: f32 = 160.0;
 /// The name, and a line for what is wrong.
 const CAPTION: f32 = 42.0;
-/// Names are longer than some devices are wide.
-const CAPTION_WIDTH: f32 = 208.0;
+/// Notes are longer than machines are wide.
+const CAPTION_WIDTH: f32 = 232.0;
+/// Room for a name below the narrowest machine, and enough to point at.
+const LEAST_WIDTH: f32 = 126.0;
+/// Wires go on for this much behind the case, so that no gap shows at its edge.
+const UNDER_THE_CASE: f32 = 5.0;
 
-const FADE_IN_S: f32 = 0.11;
-const FADE_OUT_S: f32 = 0.15;
-
-struct Device {
-    line: &'static str,
-    graphite: &'static str,
-    /// From the middle to the side a jack is on.
-    half: f32,
-    above: f32,
-    below: f32,
-    /// Where the CPU history goes, on devices with a screen: left, top, width and height.
-    screen: Option<(f32, f32, f32, f32)>,
-}
-
-macro_rules! drawing {
-    ($name:literal) => {
-        include_str!(concat!("../assets/machines/", $name, ".svg"))
-    };
-}
-
-const fn device(kind: Kind) -> Device {
-    match kind {
-        Kind::Laptop => Device {
-            line: drawing!("laptop-line"),
-            graphite: drawing!("laptop-graphite"),
-            half: 81.0,
-            above: 54.0,
-            below: 61.0,
-            screen: Some((-27.0, -32.0, 95.0, 39.0)),
-        },
-        Kind::Desktop => Device {
-            line: drawing!("desktop-line"),
-            graphite: drawing!("desktop-graphite"),
-            half: 80.0,
-            above: 19.0,
-            below: 23.0,
-            screen: None,
-        },
-        Kind::Server => Device {
-            line: drawing!("server-line"),
-            graphite: drawing!("server-graphite"),
-            half: 42.12,
-            above: 78.0,
-            below: 77.0,
-            screen: None,
-        },
-        Kind::Runner => Device {
-            line: drawing!("runner-line"),
-            graphite: drawing!("runner-graphite"),
-            half: 82.0,
-            above: 63.0,
-            below: 64.0,
-            screen: None,
-        },
-        Kind::Rig => Device {
-            line: drawing!("rig-line"),
-            graphite: drawing!("rig-graphite"),
-            half: 83.0,
-            above: 50.0,
-            below: 78.0,
-            screen: Some((-62.0, -24.0, 65.0, 37.0)),
-        },
-    }
-}
-
-/// From the tip of one jack to the tip of the other, and from the top of the device to below its
-/// caption. The same online and offline, so a machine that drops out moves nothing.
+/// The machine and the caption below it. The same online and offline, so a machine that drops out
+/// moves nothing.
 pub const fn size(kind: Kind) -> MeasuredNodeSize {
-    let device = device(kind);
+    let size = hardware::size(kind);
+    let width = size.width as f32;
     MeasuredNodeSize {
-        width: (device.half + JACK.0) * 2.0,
-        height: device.above + device.below + CAPTION,
+        width: if width < LEAST_WIDTH {
+            LEAST_WIDTH
+        } else {
+            width
+        },
+        height: size.height as f32 + CAPTION,
     }
 }
 
 /// How far below the top of the card its wires arrive.
 pub const fn port(kind: Kind) -> f32 {
-    device(kind).above
+    hardware::size(kind).height as f32 * 0.5
 }
 
-/// The top left corner that puts the jacks on either side of `middle`.
+/// The top left corner that puts the middle of the machine at `middle`.
 pub const fn around(kind: Kind, middle: CanvasPoint) -> CanvasPoint {
     CanvasPoint::new(middle.x - size(kind).width * 0.5, middle.y - port(kind))
 }
@@ -130,165 +70,175 @@ pub const fn space(kind: Kind, at: CanvasPoint) -> CanvasRect {
     CanvasRect::new(at.x, at.y, size.width, size.height)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Finish {
-    Line,
-    Graphite,
+/// How far the moving part of a machine is out, on a spring.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Lift {
+    pub at: f32,
+    speed: f32,
 }
 
-/// Colours of the drawings on a dark canvas. The files hold the ones for a light canvas.
-const LINE_AT_NIGHT: [(&str, &str); 16] = [
-    ("#212728", "#c9cfcb"),
-    ("#212729", "#c9cfcb"),
-    ("#3b4141", "#a9b1ad"),
-    ("#525b58", "#9aa39f"),
-    ("#596161", "#7f8985"),
-    ("#abb2af", "#59615e"),
-    ("#9ca5a1", "#59645f"),
-    ("#93a09a", "#66716c"),
-    ("#c5cbc6", "#363c3a"),
-    ("#e2e5e2", "#2a2f2d"),
-    ("#e3e7e3", "#262b29"),
-    ("#fdfdfb", "#141716"),
-    ("#fdfefb", "#141716"),
-    ("#f8faf7", "#101312"),
-    ("#f7f8f6", "#101312"),
-    (LAMP, "#7f8985"),
-];
-/// Graphite needs only its outermost edges lifted off a dark canvas.
-const GRAPHITE_AT_NIGHT: [(&str, &str); 2] = [("#212729", "#7f8985"), (LAMP, "#7f8985")];
-/// The status light, in every file.
-const LAMP: &str = "#ff6600";
-const LAMP_STRAINED: &str = "#dd6f29";
-
-fn coloured(drawing: &str, finish: Finish, dark: bool, alert: bool) -> String {
-    let mut drawing = drawing.to_owned();
-    if alert {
-        drawing = drawing.replace(LAMP, LAMP_STRAINED);
-    }
-    let colours: &[(&str, &str)] = match (finish, dark) {
-        (_, false) => &[(LAMP, "#596161")],
-        (Finish::Line, true) => &LINE_AT_NIGHT,
-        (Finish::Graphite, true) => &GRAPHITE_AT_NIGHT,
+impl Lift {
+    pub const DOWN: Self = Self {
+        at: 0.0,
+        speed: 0.0,
     };
-    for (from, to) in colours {
-        drawing = drawing.replace(from, to);
+    pub const UP: Self = Self {
+        at: 1.0,
+        speed: 0.0,
+    };
+
+    /// Where the spring has it `seconds` later, on its way to `to`.
+    pub fn towards(self, to: Self, seconds: f32) -> Self {
+        const STIFFNESS: f32 = 620.0;
+        const DAMPING: f32 = 41.0;
+        const STEP: f32 = 0.005;
+        // Longer than it ever takes, or without motion.
+        if seconds > 1.0 {
+            return to;
+        }
+        let Self { mut at, mut speed } = self;
+        let mut left = seconds;
+        while left > 0.0 {
+            let step = left.min(STEP);
+            speed += (STIFFNESS * (to.at - at) - DAMPING * speed) * step;
+            at += speed * step;
+            left -= step;
+        }
+        if (to.at - at).abs() < 0.002 && speed.abs() < 0.085 {
+            to
+        } else {
+            Self { at, speed }
+        }
     }
-    drawing
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Picture {
-    Device(Kind, Finish),
-    Jack { left: bool, connected: bool },
-}
-
+/// One image of a machine, or of a part of it, that can be used again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Print {
-    picture: Picture,
+    kind: Kind,
+    part: Part,
+    graphite: bool,
     dark: bool,
-    alert: bool,
     /// Pixels to a canvas unit.
     detail: u8,
 }
 
-/// Rasterised drawings. Each is made once for every power of two in size, so a frame only places
-/// images, and shrinks them by less than half.
+/// Rasterised drawings. A machine at rest is made once for each of three sizes, so a frame only
+/// places images. A part on the move is made anew for every frame, and its last image let go.
 #[derive(Default)]
-struct Prints(HashMap<Print, Arc<RenderImage>>);
+struct Prints {
+    kept: HashMap<Print, Arc<RenderImage>>,
+    moving: HashMap<String, Arc<RenderImage>>,
+}
 
 impl Global for Prints {}
 
-impl Print {
-    fn new(picture: Picture, alert: bool, scale: f32, cx: &App) -> Self {
-        Self {
-            picture,
-            dark: cx.theme().is_dark(),
-            alert,
-            detail: match scale {
-                ..=1.0 => 1,
-                ..=2.0 => 2,
-                _ => 4,
-            },
-        }
-    }
-
-    fn drawing(self) -> String {
-        match self.picture {
-            Picture::Device(kind, finish) => {
-                let device = device(kind);
-                let drawing = match finish {
-                    Finish::Line => device.line,
-                    Finish::Graphite => device.graphite,
-                };
-                coloured(drawing, finish, self.dark, self.alert)
-            }
-            Picture::Jack { left, connected } => {
-                let drawing = if connected {
-                    drawing!("jack")
-                } else {
-                    drawing!("jack-free")
-                };
-                let drawing = coloured(drawing, Finish::Line, self.dark, false);
-                if left {
-                    drawing
-                        .replace("translate(0 4)", "translate(11 4)")
-                        .replace("scale(1 1)", "scale(-1 1)")
-                } else {
-                    drawing
-                }
-            }
-        }
-    }
-
-    fn image(self, cx: &mut App) -> ImageSource {
-        if let Some(image) = cx.default_global::<Prints>().0.get(&self) {
-            return image.clone().into();
-        }
-        // The renderer doubles the size it is asked for.
-        let image = cx
-            .svg_renderer()
-            .render_single_frame(self.drawing().as_bytes(), f32::from(self.detail) * 0.5)
-            .expect("the drawings of machines are part of the program");
-        cx.default_global::<Prints>().0.insert(self, image.clone());
-        image.into()
-    }
+fn raster(kind: Kind, part: Part, dark: bool, lift: f64, detail: u8, cx: &App) -> Arc<RenderImage> {
+    let drawing = hardware::svg(kind, &hardware::draw(kind, part, dark, lift));
+    // The renderer doubles the size it is asked for.
+    cx.svg_renderer()
+        .render_single_frame(drawing.as_bytes(), f32::from(detail) * 0.5)
+        .expect("a drawing is valid by construction")
 }
 
-/// The CPU history of the last 15 minutes. Gaps stay gaps, and an estimate is dashed.
-fn trace(history: &[Option<f32>], estimated: bool, ink: Hsla) -> impl IntoElement + use<> {
-    let history = history.to_vec();
+/// A machine as one image while it is at rest, so that a faint one is faint all over. On the move,
+/// what stands still and the part in front of it that does not.
+fn images(
+    machine: &Machine,
+    lift: f32,
+    detail: u8,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Arc<RenderImage>> {
+    let (kind, dark, lift) = (machine.kind, cx.theme().is_dark(), f64::from(lift));
+    let kept = |part: Part, cx: &mut App| {
+        let print = Print {
+            kind,
+            part,
+            graphite: hardware::is_graphite(lift),
+            dark,
+            detail,
+        };
+        if let Some(image) = cx.default_global::<Prints>().kept.get(&print) {
+            return image.clone();
+        }
+        let image = raster(kind, part, dark, lift, detail, cx);
+        let prints = cx.default_global::<Prints>();
+        prints.kept.insert(print, image.clone());
+        image
+    };
+    let (images, last) = if lift == 0.0 || lift == 1.0 {
+        let whole = kept(Part::Whole, cx);
+        let last = cx.default_global::<Prints>().moving.remove(&machine.id);
+        (vec![whole], last)
+    } else {
+        let still = kept(Part::Still, cx);
+        let moving = raster(kind, Part::Moving, dark, lift, detail, cx);
+        let prints = cx.default_global::<Prints>();
+        let last = prints.moving.insert(machine.id.clone(), moving.clone());
+        (vec![still, moving], last)
+    };
+    if let Some(last) = last {
+        cx.drop_image(last, Some(window));
+    }
+    images
+}
+
+/// The CPU history of the last 15 minutes, on the screen of the machine. Gaps stay gaps, and an
+/// estimate is dashed.
+fn trace(machine: &Machine, screen: Screen, line: Hsla, grid: Hsla) -> impl IntoElement + use<> {
+    let history = machine.cpu_history.clone();
+    let estimated = machine.cpu.is_some_and(|cpu| cpu.is_estimate());
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
             let unit = window.rem_size() / 16.0;
-            let step = bounds.size.width / (history.len().max(2) - 1) as f32;
-            let at = |ix: usize, value: f32| {
-                let drop = 1.0 - value.clamp(0.0, 100.0) / 100.0;
-                point(
-                    bounds.left() + step * ix as f32,
-                    bounds.top() + bounds.size.height * drop,
-                )
+            let middle = bounds.center();
+            let at = |across: f32, up: f32| -> Point<Pixels> {
+                let along = |axis: usize| {
+                    screen.origin[axis] as f32
+                        + screen.across[axis] as f32 * across
+                        + screen.up[axis] as f32 * up
+                };
+                point(middle.x + unit * along(0), middle.y + unit * along(1))
             };
-            let mut line = PathBuilder::stroke(unit * 1.42);
+            for up in [0.0, 0.5, 1.0] {
+                let mut rule = PathBuilder::stroke(unit * 0.36);
+                rule.move_to(at(0.0, up));
+                rule.line_to(at(1.0, up));
+                if let Ok(path) = rule.build() {
+                    window.paint_path(path, grid);
+                }
+            }
+            let step = 1.0 / (history.len().max(2) - 1) as f32;
+            let mut path = PathBuilder::stroke(unit * 1.04);
             if estimated {
-                line = line.dash_array(&[unit * 3.0, unit * 2.5]);
+                path = path.dash_array(&[unit * 2.5, unit * 2.0]);
             }
             let mut joined = false;
             for (ix, value) in history.iter().enumerate() {
-                match value {
-                    Some(value) if joined => line.line_to(at(ix, *value)),
-                    Some(value) => line.move_to(at(ix, *value)),
-                    None => {}
+                if let Some(value) = value {
+                    let to = at(step * ix as f32, value.clamp(0.0, 100.0) / 100.0);
+                    if joined {
+                        path.line_to(to);
+                    } else {
+                        path.move_to(to);
+                    }
                 }
                 joined = value.is_some();
             }
-            if let Ok(path) = line.build() {
-                window.paint_path(path, ink);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, line);
             }
         },
     )
+    .absolute()
     .size_full()
+}
+
+fn hex(colour: &str) -> Hsla {
+    let value = u32::from_str_radix(colour.trim_start_matches('#'), 16);
+    rgb(value.expect("the colours of machines are written as hex")).into()
 }
 
 /// What needs saying about a machine without opening it.
@@ -311,7 +261,7 @@ impl FleetHost {
         };
         if let Some(preview) = self.preview() {
             let best = preview.machine.as_ref() == Some(&machine.id);
-            let (text, icon, tint) = match telemetry::fit(machine, &preview.job) {
+            let (text, icon, tint, urgent) = match telemetry::fit(machine, &preview.job) {
                 Fit::Fits { left, .. } => (
                     if best {
                         format!("Best fit · {} GB left", gb(left))
@@ -320,15 +270,22 @@ impl FleetHost {
                     },
                     IconName::Check,
                     cx.theme().green,
+                    best,
                 ),
-                Fit::No(why) => (why, IconName::X, strained(cx)),
-                Fit::CannotTell(why) => (capitalized(&why), IconName::CircleQuestionMark, quiet),
+                Fit::No(why) if machine.is_online() => (why, IconName::X, strained(cx), true),
+                Fit::No(why) => (why, IconName::X, quiet, false),
+                Fit::CannotTell(why) => (
+                    capitalized(&why),
+                    IconName::CircleQuestionMark,
+                    quiet,
+                    false,
+                ),
             };
             return Some(Note {
                 text,
                 icon: Some(icon),
                 tint,
-                urgent: false,
+                urgent,
             });
         }
         if let Some(note) = self.open_queue(&machine.id).and_then(|queue| queue.note()) {
@@ -359,72 +316,52 @@ impl FleetHost {
         &self,
         machine: &Machine,
         args: &HostNodeRenderArgs<'_>,
-        pixels: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = CanvasPalette::of(cx);
         let kind = machine.kind;
-        let device = device(kind);
         let size = size(kind);
         let online = machine.is_online();
-        let alert = machine.health().is_strained();
-        let scale = args.zoom * pixels;
-        let fill = self.fill_of(&machine.id);
         let note = self.note_on(machine, cx);
         let label = match &note {
             Some(note) => format!("{}, {}", machine.name, note.text),
             None => format!("{}, {}", machine.name, machine.health().label()),
         };
 
-        let finish = |finish: Finish, cx: &mut App| {
-            let picture = Print::new(Picture::Device(kind, finish), alert, scale, cx);
-            let ink = match finish {
-                Finish::Graphite => rgb(0xf7f9f7),
-                Finish::Line if picture.dark => rgb(0xc9cfcb),
-                Finish::Line => rgb(0x212728),
-            };
-            div()
-                .absolute()
-                .left(rems((size.width - SHEET.0) * 0.5 / 16.0))
-                .top(rems((device.above - SHEET_PORT) / 16.0))
-                .w(rems(SHEET.0 / 16.0))
-                .h(rems(SHEET.1 / 16.0))
-                .child(img(picture.image(cx)).size_full())
-                .children(
-                    device
-                        .screen
-                        .filter(|_| online)
-                        .map(|(left, top, width, height)| {
-                            let estimated = machine.cpu.is_some_and(|cpu| cpu.is_estimate());
-                            div()
-                                .absolute()
-                                .left(rems((SHEET.0 * 0.5 + left) / 16.0))
-                                .top(rems((SHEET_PORT + top) / 16.0))
-                                .w(rems(width / 16.0))
-                                .h(rems(height / 16.0))
-                                .child(trace(&machine.cpu_history, estimated, ink.into()))
-                        }),
-                )
+        // Past its place a spring only swings a little.
+        let lift = self.lift_of(&machine.id).at.clamp(0.0, 1.015);
+        let detail = match args.zoom * window.scale_factor() {
+            ..=1.0 => 1,
+            ..=2.0 => 2,
+            _ => 4,
         };
-        let line = finish(Finish::Line, cx);
-        let graphite = (fill > 0.0).then(|| finish(Finish::Graphite, cx).opacity(fill));
+        let (width, height) = hardware::sheet(kind);
+        let screen = hardware::screen(kind, f64::from(lift)).filter(|_| online);
+        let (line, grid) =
+            hardware::trace_colours(cx.theme().is_dark(), hardware::is_graphite(f64::from(lift)));
         let drawing = div()
             .absolute()
-            .inset_0()
-            // Its last readings are gone, and so is most of its ink.
-            .when(!online, |drawing| drawing.opacity(0.45))
-            .child(line)
-            .children(graphite)
-            .child(jack(args.node, PortKey::Contents, kind, scale, cx))
-            .child(jack(args.node, PortKey::Provider, kind, scale, cx));
+            .left(rems((size.width - width as f32) * 0.5 / 16.0))
+            .top(rems((port(kind) - height as f32 * 0.5) / 16.0))
+            .w(rems(width as f32 / 16.0))
+            .h(rems(height as f32 / 16.0))
+            // Its last readings are gone, and so is some of its ink.
+            .when(!online, |drawing| drawing.opacity(0.62))
+            .children(
+                images(machine, lift, detail, window, cx)
+                    .into_iter()
+                    .map(|image| img(image).absolute().size_full()),
+            )
+            .children(screen.map(|screen| trace(machine, screen, hex(line), hex(grid))));
 
         let glow = self.glow_of(&machine.id, cx);
-        let chosen = args.is_selected || glow.is_some();
-        let accent = glow.unwrap_or(palette.active);
-        let recedes = self.recedes(crate::host::Subject::Machine(machine.id.clone()));
+        let recedes = self.recedes(Subject::Machine(machine.id.clone()));
         let compact = args.detail_level == SemanticDetailLevel::CompactSummary;
         let (id, over) = (machine.id.clone(), machine.id.clone());
         let readings = SharedString::from(readings(machine));
+        // Only a chosen machine is marked, so the keyboard can be found among lit up ones.
+        let mark = args.is_selected.then_some(palette.active);
         let body = div()
             .id(SharedString::from(id))
             .aria_label(label)
@@ -435,37 +372,57 @@ impl FleetHost {
             .on_hover(cx.listener(move |host, inside, _, cx| host.point_at(&over, *inside, cx)))
             .tooltip(move |window, cx| Tooltip::new(readings.clone()).build(window, cx))
             .child(drawing)
-            .child(caption(
-                machine,
-                note,
-                chosen.then_some(accent),
-                compact,
-                &palette,
-            ))
+            .child(end_of_wires(args.node, PortKey::Contents, kind))
+            .child(end_of_wires(args.node, PortKey::Provider, kind))
+            .child(caption(machine, note, glow, mark, compact, &palette))
             .test_support();
         args.node.drag_area(body)
     }
 }
 
+/// Where the wires of one side go in behind the case.
+fn end_of_wires(node: &NodeHandle, key: PortKey, kind: Kind) -> Div {
+    const REACH: f32 = 4.0;
+    let middle = size(kind).width * 0.5;
+    let size = hardware::size(kind);
+    let from = if key.is_incoming() {
+        middle + size.entry as f32 + UNDER_THE_CASE
+    } else {
+        middle + size.exit as f32 - UNDER_THE_CASE - REACH
+    };
+    div()
+        .absolute()
+        .left(rems(from / 16.0))
+        .top(rems((port(kind) - REACH * 0.5) / 16.0))
+        .size(rems(REACH / 16.0))
+        .child(node.socket_anchor(key))
+}
+
 fn caption(
     machine: &Machine,
     note: Option<Note>,
-    accent: Option<Hsla>,
+    glow: Option<Hsla>,
+    mark: Option<Hsla>,
     compact: bool,
     palette: &CanvasPalette,
 ) -> Div {
     let size = size(machine.kind);
     // Far away the caption uses all the room that is kept for it.
     let (name_size, name_line, note_size, note_line) = if compact {
-        (1.3125, 1.5, 1.0, 1.125)
+        (1.3125, 1.4375, 0.875, 1.0625)
     } else {
-        (0.90625, 1.25, 0.6875, 0.9375)
+        (0.9375, 1.25, 0.75, 0.9375)
     };
-    let mark = div()
-        .w(rems(22.0 / 16.0))
-        .h(rems(2.25 / 16.0))
-        .flex_shrink_0()
-        .when_some(accent, |mark, accent| mark.bg(accent));
+    let line = div().h(rems(2.25 / 16.0)).flex_shrink_0();
+    let line = match mark {
+        Some(colour) => line
+            .id(SharedString::from(format!("fleet-mark-{}", machine.id)))
+            .w(rems(22.0 / 16.0))
+            .bg(colour)
+            .test_support()
+            .into_any_element(),
+        None => line.into_any_element(),
+    };
     v_flex()
         .absolute()
         .left(rems((size.width - CAPTION_WIDTH) * 0.5 / 16.0))
@@ -480,15 +437,15 @@ fn caption(
                 .truncate()
                 .text_size(rems(name_size))
                 .line_height(rems(name_line))
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(match accent {
-                    Some(accent) => palette.ink.blend(accent.opacity(0.7)),
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(match glow {
+                    Some(glow) => palette.ink.blend(glow.opacity(0.7)),
                     None if machine.is_online() => palette.ink,
                     None => palette.ink_muted,
                 })
                 .child(machine.name.clone()),
         )
-        .when(!compact, |caption| caption.child(mark))
+        .child(line)
         .children(note.map(|note| {
             h_flex()
                 .id(SharedString::from(format!("fleet-note-{}", machine.id)))
@@ -512,24 +469,6 @@ fn caption(
         }))
 }
 
-/// A connector on the side of the device. Its tip is where wires arrive.
-fn jack(node: &NodeHandle, key: PortKey, kind: Kind, scale: f32, cx: &mut App) -> Div {
-    let left = key.is_incoming();
-    let picture = Picture::Jack {
-        left,
-        connected: node.is_connected(&key),
-    };
-    let image = Print::new(picture, false, scale, cx).image(cx);
-    div()
-        .absolute()
-        .top(rems((port(kind) - JACK.1 * 0.5) / 16.0))
-        .w(rems(JACK.0 / 16.0))
-        .h(rems(JACK.1 / 16.0))
-        .map(|jack| if left { jack.left_0() } else { jack.right_0() })
-        .child(img(image).size_full())
-        .child(node.socket_anchor(key))
-}
-
 fn capitalized(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().map_or_else(String::new, |first| {
@@ -539,6 +478,13 @@ fn capitalized(text: &str) -> String {
 
 /// What a card would say, for a pointer that rests on the drawing.
 fn readings(machine: &Machine) -> String {
+    let age = |reading: Reading<f32>| {
+        if reading.is_fresh() {
+            String::new()
+        } else {
+            format!(", {}", ago(reading.age_s))
+        }
+    };
     let mut parts = vec![if machine.system.is_empty() {
         machine.name.clone()
     } else {
@@ -549,83 +495,60 @@ fn readings(machine: &Machine) -> String {
         return parts.join("\n");
     }
     parts.push(match machine.cpu {
-        Some(cpu) if cpu.is_estimate() => format!("CPU ~{:.0}%, estimated from load", cpu.value),
-        Some(cpu) => format!("CPU {:.0}% of {} cores", cpu.value, machine.cores),
+        Some(cpu) if cpu.is_estimate() => {
+            let share = format!("CPU ~{:.0}%, estimated from load", cpu.value);
+            share + &age(cpu)
+        }
+        Some(cpu) => format!(
+            "CPU {:.0}% of {} cores{}",
+            cpu.value,
+            machine.cores,
+            age(cpu)
+        ),
         None => "CPU not reported".into(),
     });
     parts.push(match machine.memory.available {
         Some(memory) => format!(
-            "Memory {} of {} GB available",
+            "Memory {}{} of {} GB available{}",
+            if memory.is_estimate() { "~" } else { "" },
             gb(memory.value),
-            gb(machine.memory.total)
+            gb(machine.memory.total),
+            age(memory)
         ),
         None => "Memory not reported".into(),
     });
     parts.push(match machine.disk_free {
-        Some(disk) if disk.is_fresh() => format!("Disk {} GB free", gb(disk.value)),
-        Some(disk) => format!("Disk {} GB free, {}", gb(disk.value), ago(disk.age_s)),
+        Some(disk) => format!("Disk {} GB free{}", gb(disk.value), age(disk)),
         None => "Disk not reported".into(),
     });
     parts.join("\n")
-}
-
-/// How far the graphite of one machine has come in, on its way to `to`.
-pub fn fade(now: f32, to: f32, seconds: f32) -> f32 {
-    if to > now {
-        (now + seconds / FADE_IN_S).min(to)
-    } else {
-        (now - seconds / FADE_OUT_S).max(to)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const KINDS: [Kind; 5] = [
-        Kind::Laptop,
-        Kind::Desktop,
-        Kind::Server,
-        Kind::Runner,
-        Kind::Rig,
-    ];
-
     #[test]
-    fn drawings_have_a_colour_for_every_canvas_and_fit_their_sheet() {
-        for kind in KINDS {
-            let device = device(kind);
-            // A laptop has no light to show it with.
-            let lamp = kind != Kind::Laptop;
-            assert!(device.above <= SHEET_PORT && device.below <= SHEET.1 - SHEET_PORT);
-            assert!(size(kind).width <= COLUMN_WIDTH);
-            for (drawing, finish) in [
-                (device.line, Finish::Line),
-                (device.graphite, Finish::Graphite),
-            ] {
-                // Labels are drawn by Fleet, which knows what is true of this machine.
-                assert!(!drawing.contains("<text"));
-                for (dark, alert) in [(false, false), (false, true), (true, false), (true, true)] {
-                    let coloured = coloured(drawing, finish, dark, alert);
-                    assert!(!coloured.contains(LAMP), "no placeholder is left");
-                    assert_eq!(coloured.contains(LAMP_STRAINED), alert && lamp);
-                }
-            }
-            // Line work turns over completely, or a light patch would show on a dark canvas.
-            let night = coloured(device.line, Finish::Line, true, false);
-            for (day, _) in LINE_AT_NIGHT {
-                assert!(!night.contains(day), "{kind:?} still has {day}");
-            }
+    fn a_spring_arrives_and_stops() {
+        let mut lift = Lift::DOWN;
+        let mut furthest = 0.0_f32;
+        for _ in 0..30 {
+            lift = lift.towards(Lift::UP, 1.0 / 60.0);
+            furthest = furthest.max(lift.at);
         }
+        assert_eq!(lift, Lift::UP, "within half a second");
+        assert!(furthest < 1.05, "{furthest}");
+        assert_eq!(lift.towards(Lift::DOWN, f32::MAX), Lift::DOWN, "at once");
+        assert_eq!(Lift::DOWN.towards(Lift::DOWN, 0.1), Lift::DOWN);
     }
 
     #[test]
-    fn a_fade_arrives_and_stops() {
-        let mut fill = 0.0;
-        for _ in 0..4 {
-            fill = fade(fill, 1.0, 1.0 / 30.0);
+    fn every_machine_fits_its_column_and_its_wires_go_in_behind_it() {
+        for kind in Kind::ALL {
+            let size = hardware::size(kind);
+            assert!(size.width as f32 <= COLUMN_WIDTH);
+            assert!(size.entry >= size.width * -0.5 - 0.01 && size.exit <= size.width * 0.5 + 0.01);
+            assert!(size.exit - size.entry > f64::from(UNDER_THE_CASE) * 2.0);
         }
-        assert_eq!(fill, 1.0);
-        assert_eq!(fade(fill, 0.0, 1.0), 0.0);
-        assert_eq!(fade(0.0, 0.0, 1.0), 0.0);
     }
 }

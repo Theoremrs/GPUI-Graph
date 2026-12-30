@@ -12,7 +12,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
 
@@ -45,13 +45,13 @@ impl FleetHost {
     pub fn card(
         &self,
         args: &HostNodeRenderArgs<'_>,
-        pixels: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if let Some(Subject::Machine(id)) = self.subject(&args.placement.placement_id)
             && self.history().is_none()
         {
-            return Some(self.machine_node(self.fleet.machine(&id)?, args, pixels, cx));
+            return Some(self.machine_node(self.fleet.machine(&id)?, args, window, cx));
         }
         if let Some(Subject::Build(..)) = self.subject(&args.placement.placement_id) {
             return self.build_card(args, cx);
