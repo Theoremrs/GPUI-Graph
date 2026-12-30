@@ -180,7 +180,7 @@ impl ParentElement for NodeSheet {
 }
 
 impl RenderOnce for NodeSheet {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = CanvasPalette::of(cx);
         let inferred = self.tone == NodeTone::Unavailable;
         let outline = self.outline.unwrap_or(match self.tone {
@@ -198,7 +198,8 @@ impl RenderOnce for NodeSheet {
             shadows.push(BoxShadow {
                 color: glow.opacity(0.38),
                 offset: point(px(0.0), px(0.0)),
-                blur_radius: px(10.0),
+                // In step with the card, and still there from far away.
+                blur_radius: (window.rem_size() * 0.625).max(px(3.0)),
                 spread_radius: px(1.0),
                 inset: false,
             });
