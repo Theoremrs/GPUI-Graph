@@ -49,6 +49,9 @@ fn grown(rect: &CanvasRect, by: f32) -> CanvasRect {
 pub fn nearest_room(wanted: CanvasRect, taken: &[CanvasRect], column: f32) -> CanvasPoint {
     /// A column aside is easier to follow back to its machine than the same way up or down.
     const ASIDE: f32 = 0.4;
+    /// Less than the gap, so that a card exactly one gap away counts as free.
+    const HAIR: f32 = 0.1;
+    let top = EDGE.min(wanted.y);
     let mut best: Option<(f32, CanvasPoint)> = None;
     for ix in 0.. {
         let aside = ix as f32 * column * ASIDE;
@@ -56,19 +59,32 @@ pub fn nearest_room(wanted: CanvasRect, taken: &[CanvasRect], column: f32) -> Ca
             break;
         }
         let x = wanted.x + ix as f32 * column;
-        let heights = std::iter::once(wanted.y)
-            .chain(taken.iter().map(|card| card.bottom() + GAP))
-            .chain(taken.iter().map(|card| card.y - GAP - wanted.height))
-            .filter(|y| *y >= EDGE.min(wanted.y));
-        for y in heights {
-            let cost = aside + (y - wanted.y).abs();
-            let space = CanvasRect::new(x, y, wanted.width, wanted.height);
-            // A hair less than the gap, so that a card exactly one gap away counts as free.
-            if best.is_none_or(|(least, _)| cost < least)
-                && is_free(&grown(&space, GAP - 0.1), taken)
-            {
-                best = Some((cost, CanvasPoint::new(x, y)));
+        // Heights between which the space would come too close to a card in this column.
+        let mut blocked: Vec<(f32, f32)> = taken
+            .iter()
+            .filter(|card| card.x < x + wanted.width + GAP - HAIR && x - GAP + HAIR < card.right())
+            .map(|card| (card.y - GAP - wanted.height, card.bottom() + GAP))
+            .collect();
+        blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut joined: Vec<(f32, f32)> = Vec::new();
+        for (from, to) in blocked {
+            match joined.last_mut() {
+                Some(last) if from + HAIR < last.1 => last.1 = last.1.max(to),
+                _ => joined.push((from, to)),
             }
+        }
+        let around = joined
+            .into_iter()
+            .find(|(from, to)| from + HAIR < wanted.y && wanted.y < to - HAIR);
+        let (above, below) = around.unwrap_or((wanted.y, wanted.y));
+        let y = if above >= top && wanted.y - above <= below - wanted.y {
+            above
+        } else {
+            below
+        };
+        let cost = aside + (y - wanted.y).abs();
+        if best.is_none_or(|(least, _)| cost < least) {
+            best = Some((cost, CanvasPoint::new(x, y)));
         }
     }
     best.expect("some column is empty").1
@@ -161,6 +177,16 @@ impl Row {
             ROOMY * 2.0,
         );
         !is_free(&grown(&rail, -0.1), taken)
+    }
+
+    /// The same row for a machine that was moved.
+    pub fn carried(&self, from: &CanvasRect, to: &CanvasRect) -> Self {
+        Self {
+            // Exactly, or it would no longer fit.
+            turn: to.right() + TURN,
+            rail: self.rail + to.center().y - from.center().y,
+            first: self.first + to.x - from.x,
+        }
     }
 
     pub fn fits(&self, machine: &CanvasRect, count: usize, taken: &[CanvasRect]) -> bool {

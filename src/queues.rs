@@ -23,7 +23,8 @@ struct Card {
     placement: PlacementId,
     /// Where it was drawn when it last had to move, relative to its place.
     drift: CanvasPoint,
-    arriving: bool,
+    /// How much of it could be seen by then.
+    shown: f32,
 }
 
 struct OpenQueue {
@@ -43,6 +44,10 @@ impl OpenQueue {
     fn offset(&self, card: &Card) -> CanvasPoint {
         let left = self.left_to_move();
         CanvasPoint::new(card.drift.x * left, card.drift.y * left)
+    }
+
+    fn opacity(&self, card: &Card) -> f32 {
+        1.0 - (1.0 - card.shown) * self.left_to_move()
     }
 }
 
@@ -90,8 +95,15 @@ impl Queues {
 
     pub fn opacity(&self, placement: &PlacementId) -> f32 {
         self.find(placement)
-            .filter(|(_, card)| card.arriving)
-            .map_or(1.0, |(queue, _)| 1.0 - queue.left_to_move())
+            .map_or(1.0, |(queue, card)| queue.opacity(card))
+    }
+
+    /// Take a queue along with its machine, as it is. What is in its way is dealt with when the
+    /// machine is let go.
+    pub fn carry(&mut self, machine: &str, from: &CanvasRect, to: &CanvasRect) {
+        if let Some(queue) = self.open.iter_mut().find(|queue| queue.machine == machine) {
+            queue.row = queue.row.carried(from, to);
+        }
     }
 
     /// The corners of the wire between a build and its machine.
@@ -233,19 +245,31 @@ impl Queues {
 
 impl OpenQueue {
     fn settle(&mut self, row: Row, builds: &[Build]) {
+        let same = self.cards.len() == builds.len()
+            && self
+                .cards
+                .iter()
+                .zip(builds)
+                .all(|(a, b)| a.build.id == b.id);
+        if same && row == self.row {
+            // Nothing has to move, and what already does goes on.
+            for (card, build) in self.cards.iter_mut().zip(builds) {
+                card.build = build.clone();
+            }
+            return;
+        }
         // Where each build is drawn right now, so that a change half way through a move goes on
         // from there.
-        let was: BTreeMap<&str, (CanvasPoint, bool)> = self
+        let was: BTreeMap<&str, (CanvasPoint, f32)> = self
             .cards
             .iter()
             .enumerate()
             .map(|(ix, card)| {
                 let (place, offset) = (self.row.place(ix), self.offset(card));
                 let at = CanvasPoint::new(place.x + offset.x, place.y + offset.y);
-                (card.build.id.as_str(), (at, card.arriving))
+                (card.build.id.as_str(), (at, self.opacity(card)))
             })
             .collect();
-        let arriving_still = self.progress < 1.0;
         let cards: Vec<Card> = builds
             .iter()
             .enumerate()
@@ -261,13 +285,13 @@ impl OpenQueue {
                     drift: before.map_or(CanvasPoint::new(0.0, 0.0), |(at, _)| {
                         CanvasPoint::new(at.x - place.x, at.y - place.y)
                     }),
-                    arriving: before.is_none_or(|(_, arriving)| *arriving && arriving_still),
+                    shown: before.map_or(0.0, |(_, shown)| *shown),
                 }
             })
             .collect();
         let changed = cards
             .iter()
-            .any(|card| card.arriving || card.drift.x != 0.0 || card.drift.y != 0.0);
+            .any(|card| card.shown < 1.0 || card.drift.x != 0.0 || card.drift.y != 0.0);
         self.progress = if changed { 0.0 } else { 1.0 };
         self.cards = cards;
         self.row = row;

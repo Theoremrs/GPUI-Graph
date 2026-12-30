@@ -26,12 +26,15 @@ use crate::cards::{
 };
 use crate::history::{BRANCHES, Branch, Checkout, History};
 use crate::look::{level_color, strained};
-use crate::queues::{BUILD_PREFIX, Queues};
+use crate::queues::Queues;
 use crate::settings::{self, OpenSettings};
 use crate::shelf::{BUILD_HEIGHT, BUILD_WIDTH, LEAD, beside_others, nearest_room};
 use crate::telemetry::{Fleet, Job, Level, Machine, Origin, Run, RunState, Strain, best_place};
 
 const QUEUE_ID: &str = "queue";
+/// Far beyond what can be told apart, and within what one canvas holds next to the machines.
+pub const MOST_RUNS: usize = 1500;
+pub const MOST_MACHINES: usize = 500;
 /// Clear of the margin the graph keeps around its origin, so no card is moved.
 const ORIGIN: f32 = 48.0;
 const QUEUE_GAP: f32 = 124.0;
@@ -106,6 +109,8 @@ pub struct FleetHost {
     owner: GraphOwner,
     canvas_id: CanvasId,
     subjects: BTreeMap<PlacementId, Subject>,
+    /// The same the other way round.
+    cards: BTreeMap<Subject, PlacementId>,
     moved: BTreeSet<PlacementId>,
     selected: Option<PlacementId>,
     view: View,
@@ -118,6 +123,8 @@ pub struct FleetHost {
     /// The run last chosen, which is where a branch leads back to.
     last_run: Option<String>,
     preview: Option<Preview>,
+    /// The runs behind a strain, worked out once for each fleet.
+    strained_runs: BTreeMap<String, Strain>,
     queues: Queues,
     /// The machine whose queue was last opened or chosen from.
     queue_in_hand: Option<String>,
@@ -139,6 +146,7 @@ impl FleetHost {
             owner,
             canvas_id,
             subjects: BTreeMap::new(),
+            cards: BTreeMap::new(),
             moved: BTreeSet::new(),
             selected: None,
             view: View::Fleet,
@@ -148,14 +156,27 @@ impl FleetHost {
             branches: BRANCHES.to_vec(),
             last_run: None,
             preview: None,
+            strained_runs: BTreeMap::new(),
             queues: Queues::default(),
             queue_in_hand: None,
             drawing: None,
             lights: Lights::default(),
         };
+        host.fleet.runs.truncate(MOST_RUNS);
+        host.judge();
         host.arrange_afresh();
         host.relight();
         host
+    }
+
+    fn judge(&mut self) {
+        let fleet = &self.fleet;
+        self.strained_runs = fleet
+            .machines
+            .iter()
+            .filter_map(|machine| fleet.run_behind_strain(machine))
+            .map(|(run, strain)| (run.id.clone(), strain))
+            .collect();
     }
 
     /// Match by domain identity. Reply order is incidental, and an assignment
@@ -229,6 +250,8 @@ impl FleetHost {
             .as_ref()
             .and_then(|id| Some((id.clone(), self.queues.build(id)?.0.to_owned())));
         self.fleet = fleet;
+        self.fleet.runs.truncate(MOST_RUNS);
+        self.judge();
         let waits = |id: &String| self.fleet.queue.iter().any(|job| job.id == *id);
         self.chosen_job = self.chosen_job.take().filter(waits);
         let previewed = previewed.filter(waits);
@@ -266,7 +289,9 @@ impl FleetHost {
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in removed {
-                self.subjects.remove(&id);
+                if let Some(subject) = self.subjects.remove(&id) {
+                    self.cards.remove(&subject);
+                }
                 self.moved.remove(&id);
                 self.owner
                     .remove_placement(&self.canvas_id, &id)
@@ -383,11 +408,21 @@ impl FleetHost {
         let x = at.x + MACHINE_WIDTH + RUN_GAP;
         let port = machine.map_or(MACHINE_HEIGHT, machine_height) * 0.5;
         // Below the runs already there, or level with the machine when it is the first.
-        let below = self
+        let others: BTreeSet<&str> = self
             .fleet
             .runs_on(&run.machine)
-            .filter(|other| other.id != run.id)
-            .filter_map(|other| self.position_of(Subject::Run(other.id.clone())))
+            .map(|other| other.id.as_str())
+            .filter(|other| *other != run.id)
+            .collect();
+        let below = self
+            .base()
+            .placements
+            .iter()
+            .filter(|card| {
+                matches!(self.subjects.get(&card.placement_id),
+                    Some(Subject::Run(id)) if others.contains(id.as_str()))
+            })
+            .map(|card| card.position)
             .filter(|other| (other.x - x).abs() < 1.0)
             .map(|other| other.y + RUN_HEIGHT + RUN_ROW_GAP)
             .reduce(f32::max);
@@ -603,6 +638,7 @@ impl FleetHost {
                 .owner
                 .place_external_reference(&self.canvas_id, target, position)
                 .expect("a fleet fits on one canvas");
+            self.cards.insert(subject.clone(), placement_id.clone());
             self.subjects.insert(placement_id, subject);
             return;
         };
@@ -739,10 +775,7 @@ impl FleetHost {
     }
 
     pub fn placement_of(&self, subject: Subject) -> Option<&PlacementId> {
-        self.subjects
-            .iter()
-            .find(|(_, candidate)| **candidate == subject)
-            .map(|(placement_id, _)| placement_id)
+        self.cards.get(&subject)
     }
 
     pub fn view(&self) -> View {
@@ -773,9 +806,7 @@ impl FleetHost {
 
     /// What this run is using too much of, if it is the one behind its machine's strain.
     pub fn strain_from(&self, run: &Run) -> Option<Strain> {
-        let machine = self.fleet.machine(&run.machine)?;
-        let (behind, strain) = self.fleet.run_behind_strain(machine)?;
-        (behind.id == run.id).then_some(strain)
+        self.strained_runs.get(&run.id).copied()
     }
 
     pub fn is_behind_strain(&self, run: &Run) -> bool {
@@ -1072,11 +1103,14 @@ impl GraphCanvasHost for FleetHost {
                 .filter(|machine| machine.is_online())
                 .map(|machine| machine.health().label()),
             PlacementTarget::ActiveRun { run_id, .. } if run_id == QUEUE_ID => Some("Waiting"),
-            PlacementTarget::ActiveRun { run_id, .. } if run_id.starts_with(BUILD_PREFIX) => self
-                .queues
-                .build(&PlacementId::new(run_id.clone()))
-                .filter(|(machine, _)| self.fleet.builds_on(machine).is_current())
-                .map(|(_, build)| build.state_label()),
+            // A run can have any ID a machine's name leads to, so only the queues know their builds.
+            PlacementTarget::ActiveRun { run_id, .. }
+                if let Some((machine, build)) =
+                    self.queues.build(&PlacementId::new(run_id.clone())) =>
+            {
+                let current = self.fleet.builds_on(machine).is_current();
+                current.then(|| build.state_label())
+            }
             PlacementTarget::ActiveRun { run_id, .. } => self
                 .fleet
                 .run(run_id)
@@ -1150,6 +1184,12 @@ impl GraphCanvasHost for FleetHost {
             }
             return;
         }
+        // A machine takes its queue along. Any other card lets a queue be until it is dropped.
+        let with_queue = match self.subject(placement_id) {
+            Some(Subject::Machine(id)) if self.queues.is_open(&id) => Some(id),
+            _ => None,
+        };
+        let from = with_queue.as_ref().and_then(|id| self.space_of_machine(id));
         // Only the drawing moves. A rejected move leaves the card where it was.
         if self
             .owner
@@ -1157,12 +1197,10 @@ impl GraphCanvasHost for FleetHost {
             .is_ok()
         {
             self.moved.insert(placement_id.clone());
-            // A machine takes its queue along. Any other card lets a queue be until it is dropped.
-            if let Some(Subject::Machine(id)) = self.subject(placement_id)
-                && self.queues.is_open(&id)
+            if let Some(id) = with_queue
+                && let (Some(from), Some(to)) = (from, self.space_of_machine(&id))
             {
-                self.arrange_queues();
-                self.queues.advance(f32::MAX);
+                self.queues.carry(&id, &from, &to);
             }
             self.relight();
             cx.notify();

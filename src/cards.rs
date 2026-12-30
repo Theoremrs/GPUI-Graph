@@ -225,7 +225,11 @@ impl FleetHost {
         .corner_radius(CARD_RADIUS)
         .tone(tone)
         .selected(args.is_selected)
-        .when(alert, |sheet| sheet.outline(color));
+        .when(alert, |sheet| sheet.outline(color))
+        .glow(match self.subject(id) {
+            Some(Subject::Machine(machine)) if history.is_none() => self.glow_of(&machine, cx),
+            _ => None,
+        });
         let inspect = format!("Inspect {title}");
         let row = h_flex()
             .w_full()
@@ -722,6 +726,7 @@ impl FleetHost {
         })
         .corner_radius(CARD_RADIUS)
         .selected(args.is_selected)
+        .glow(self.glow_of(&machine.id, cx))
         .child(self.machine_header(machine, node, cx))
         .child(
             h_flex()
@@ -823,6 +828,7 @@ impl FleetHost {
         .tone(NodeTone::Unavailable)
         .corner_radius(CARD_RADIUS)
         .selected(args.is_selected)
+        .glow(self.glow_of(&machine.id, cx))
         .child(self.machine_header(machine, node, cx).without_rule())
         .child(
             // Align with the title after the dense header's inset, icon and gap.

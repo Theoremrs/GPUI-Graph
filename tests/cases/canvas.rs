@@ -325,6 +325,24 @@ fn scrolling_does_what_was_chosen_and_pinching_always_zooms(cx: &mut TestAppCont
         assert_eq!(scroll(fingers, still, cx), fingers_zoom, "{choice:?}");
         assert!(scroll(fingers, ADD, cx), "{choice:?} with the zoom key");
     }
+    let before = bench.camera(cx).zoom;
+    bench.with(cx, |app, window, cx| {
+        let position = app
+            .read(cx)
+            .canvas()
+            .read(cx)
+            .viewport_bounds()
+            .unwrap()
+            .center();
+        let pinch = gpui_kit::PinchEvent {
+            position,
+            delta: 0.1,
+            modifiers: Modifiers::default(),
+            phase: gpui_kit::TouchPhase::Moved,
+        };
+        window.dispatch_event(gpui_kit::PlatformInput::Pinch(pinch), cx);
+    });
+    assert!((bench.camera(cx).zoom - before * 1.1).abs() < 1e-3);
     // As far back as forth.
     bench.press("cmd-0", cx);
     let before = bench.camera(cx).zoom;
@@ -459,6 +477,13 @@ fn the_queue_in_hand_is_lit_and_the_rest_steps_back(cx: &mut TestAppContext) {
         for (owner, is) in &queued {
             assert_eq!(*is == color, owner == machine, "{owner}");
         }
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().read(cx);
+            for other in [MINI, BUILD, LAPTOP] {
+                let expected = (other == machine).then_some(color);
+                assert_eq!(host.glow_of(other, cx), expected, "{other}");
+            }
+        });
         assert!(others.iter().zip(&calm).any(|(is, was)| is.a < was.a));
     };
     bench.toggle(MINI, cx);
@@ -515,6 +540,8 @@ fn choices_are_kept_and_a_damaged_one_falls_back_alone() {
         ..Preferences::default()
     };
     assert_eq!(damaged, expected);
+    let clear = Preferences::parse(r##"{"highlight_color": "#00ff0000"}"##);
+    assert_eq!(clear.highlight_color.unwrap().a, 1.0, "never invisible");
 }
 
 #[gpui_kit::test]
@@ -596,4 +623,38 @@ fn a_color_picked_in_the_settings_lights_the_queue(cx: &mut TestAppContext) {
     .unwrap();
     let (queued, _) = wire_colors(&bench, cx);
     assert!(queued.iter().all(|(_, is)| *is == orange), "{queued:?}");
+}
+
+#[gpui_kit::test]
+fn choices_from_the_last_time_are_there_again(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("settings.json");
+    let chosen = Preferences {
+        highlight: true,
+        highlight_color: Some(gpui_kit::rgb(0xff8800).into()),
+        scroll: ScrollGesture::Zoom,
+    };
+    std::fs::write(&file, chosen.to_json()).unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        settings::init(Some(file.clone()), cx);
+        assert_eq!(settings::current(cx).to_json(), chosen.to_json());
+        settings::change(cx, |p| p.highlight_color = None);
+    });
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(Preferences::parse(&saved).highlight_color.is_none());
+}
+
+#[gpui_kit::test]
+fn escape_leaves_the_pane_even_after_choosing_several(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let at = bench.grip(&machine(MINI), cx);
+    bench.click_at(at, Modifiers::default(), cx);
+    let at = bench.grip(&machine(BUILD), cx);
+    bench.click_at(at, SHIFT, cx);
+    assert_eq!(bench.chosen(cx).len(), 2);
+    bench.press("cmd-j", cx);
+    assert_ne!(bench.view(cx), View::Fleet);
+    bench.press("escape", cx);
+    assert_eq!(bench.view(cx), View::Fleet);
 }

@@ -795,3 +795,276 @@ fn zooming_moves_no_card_and_keeps_every_build_apart(cx: &mut TestAppContext) {
     }
     assert_eq!(bench.camera(cx).zoom, gpui_graph::MIN_ZOOM);
 }
+
+// What an independent review found
+
+/// Runs the part of the probe that asks the scheduler, against a scheduler made up for the test.
+#[cfg(unix)]
+fn scheduler_line(
+    board: &serde_json::Value,
+    folder: &std::path::Path,
+) -> Option<serde_json::Value> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let probe = include_str!("../../src/probe.sh");
+    let from = probe.find("tool=$(command -v theorem-build").unwrap();
+    let to = probe.rfind("say end ok").unwrap();
+    let script = format!(
+        "say() {{ printf '%s\\t%s\\n' \"$1\" \"$2\"; }}\n{}",
+        &probe[from..to]
+    );
+    std::fs::write(folder.join("board.json"), board.to_string()).unwrap();
+    let tool = folder.join("theorem-build");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\ncase \"$*\" in\n  --help) echo 'usage: --local --json';;\n  \
+         '--local --json status') cat \"${0%/*}/board.json\";;\n  *) exit 2;;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let output = std::process::Command::new("sh")
+        .args(["-c", &script])
+        .env("PATH", format!("{}:{path}", folder.display()))
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let line = text
+        .lines()
+        .find_map(|line| line.strip_prefix("builds\t"))?;
+    serde_json::from_str(line).ok()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_probe_passes_on_nothing_it_was_not_meant_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = |name: &str, url: &str| {
+        let path = folder.path().join(name);
+        for args in [
+            vec!["init", "-q", path.to_str().unwrap()],
+            vec![
+                "-C",
+                path.to_str().unwrap(),
+                "config",
+                "remote.origin.url",
+                url,
+            ],
+        ] {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        path
+    };
+    let search = project(
+        "private-folder",
+        "git@git.example.com:team/search-engine.git",
+    );
+    let hostless = project("other", "https://secret-internal.example");
+    let board = json!({
+        "running": [
+            {"slot": 0, "handle": "sched1", "check": "cargo", "cwd": search, "owner": "someone",
+             "command": ["cargo", "--token", "hunter2"]},
+            {"slot": 1, "handle": "sched2", "check": "secret-check", "cwd": hostless},
+            {"slot": "/etc/secret", "handle": "sched3", "check": "cargo", "cwd": ["odd"]},
+        ],
+        "waiting": [
+            {"sequence": 7, "handle": "sched999999999", "check": "cargo",
+             "waiting_for": {"reason": "disk", "mount": "/Users/someone/secret"}},
+            {"sequence": 8, "handle": "/Users/someone/ticket", "check": "cargo", "waiting_for": "disk"},
+        ],
+    });
+    let sent = scheduler_line(&board, folder.path()).expect("the scheduler answered");
+    let expected = json!({
+        "running": [
+            {"slot": 0, "handle": "sched1", "check": "cargo", "name": "search-engine"},
+            {"slot": 1, "handle": "sched2"},
+            {"handle": "sched3", "check": "cargo"},
+        ],
+        "waiting": [
+            {"sequence": 7, "handle": "sched999999999", "check": "cargo", "waiting_for": "other"},
+            {"sequence": 8, "check": "cargo", "waiting_for": "disk"},
+        ],
+    });
+    assert_eq!(sent, expected);
+    assert!(scheduler_line(&json!({"running": 3}), folder.path()).is_none());
+}
+
+#[test]
+fn every_build_has_an_identity_of_its_own() {
+    let same = json!({"handle": "h", "check": "c", "sequence": 1});
+    let boards = [
+        json!({"running": [], "waiting": [same.clone(), same.clone(), same]}),
+        json!({"running": [], "waiting": [
+            {"handle": "h", "check": "c", "sequence": 1}, {"handle": "h", "check": "c"}]}),
+        json!({"running": [], "waiting": [
+            {"handle": "h", "check": "c", "sequence": 1}, {"handle": "h", "check": "c", "sequence": 2},
+            {"handle": "h", "check": "c/1"}]}),
+    ];
+    for board in boards {
+        let builds = from_board(&board).unwrap();
+        let ids: std::collections::BTreeSet<_> = builds.iter().map(|b| &b.id).collect();
+        assert_eq!(
+            ids.len(),
+            board["waiting"].as_array().unwrap().len(),
+            "{builds:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_machine_named_build_keeps_the_status_of_its_runs(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let hosts =
+        collect::parse_hosts(r#"{"machines":[{"name":"build","ssh":"me@build"}]}"#).unwrap();
+    let mut snapshot = live::Snapshot::of(&hosts);
+    let report = collect::parse_report(PROBED).unwrap();
+    snapshot.record(&hosts[0], Ok(report), 1020);
+    refresh_bench(&bench, snapshot.fleet(1025), cx);
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().read(cx);
+        assert!(
+            host.fleet
+                .runs
+                .iter()
+                .any(|run| run.id.starts_with("build/"))
+        );
+        for run in host
+            .fleet
+            .runs
+            .iter()
+            .filter(|r| r.state != telemetry::RunState::NoWord)
+        {
+            let target = gpui_graph::PlacementTarget::ActiveRun {
+                run_id: run.id.clone(),
+                thread_title: String::new(),
+            };
+            assert_ne!(
+                host.external_status(&target, cx),
+                gpui_graph_canvas::ExternalStatus::Unavailable
+            );
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn a_reading_during_a_move_does_not_start_it_again(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let builds = many("m", 3);
+    bench.toggle(MINI, cx);
+    let refresh = |cx: &mut TestAppContext| {
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().clone();
+            let fleet = fleet_with([(MINI, known(builds.clone()))]);
+            host.update(cx, |host, cx| host.refresh(fleet, cx));
+        });
+    };
+    let shown = |cx: &mut TestAppContext| {
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().read(cx);
+            host.queue().opacity(&card_of(MINI, "m0"))
+        })
+    };
+    refresh(cx);
+    assert_eq!(shown(cx), 0.0, "new builds fade in");
+    let mut last = 0.0;
+    for _ in 0..4 {
+        bench.with(cx, |app, _, cx| {
+            app.update(cx, |app, cx| app.advance_camera(0.05, cx));
+        });
+        refresh(cx);
+        assert!(shown(cx) > last, "{last}");
+        last = shown(cx);
+    }
+    // Another change half way goes on from what can be seen by then.
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().clone();
+        let mut more = builds.clone();
+        more.push(build("late", "Late", PLAIN));
+        host.update(cx, |host, cx| {
+            host.refresh(fleet_with([(MINI, known(more))]), cx)
+        });
+    });
+    assert!((shown(cx) - last).abs() < 1e-3);
+}
+
+#[gpui_kit::test]
+fn a_queue_opened_beside_the_pane_still_gives_the_whole_fleet_back(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let home = bench.camera(cx);
+    bench.press("cmd-j", cx);
+    assert_ne!(bench.camera(cx), home);
+    bench.press("cmd-b", cx);
+    bench.press("escape", cx);
+    bench.press("escape", cx);
+    assert_eq!(bench.camera(cx), home);
+    bench.with(cx, |app, _, cx| {
+        assert!(app.read(cx).host().read(cx).open_queues().is_empty());
+        assert!(app.read(cx).canvas().read(cx).frames_whole_graph());
+    });
+}
+
+#[gpui_kit::test]
+fn what_a_build_card_says_matches_its_state(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let builds = vec![
+        build("a", "Alpha", BuildState::Compiling),
+        build("b", "Beta", PLAIN),
+        build("c", "Gamma", DISK),
+        build("d", "Delta", BuildState::Held(Hold::Other)),
+    ];
+    bench.give(fleet_with([(MINI, known(builds.clone()))]), cx);
+    bench.toggle(MINI, cx);
+    let told = |cx: &mut TestAppContext| {
+        bench.with(cx, |_, window, _| {
+            ["a", "b", "c", "d"].map(|id| {
+                let card = SharedString::from(format!("build/{MINI}/{id}"));
+                window.find(card).label().unwrap().to_string()
+            })
+        })
+    };
+    let fresh = told(cx);
+    for (label, state) in fresh.iter().zip(&builds) {
+        assert_eq!(*label, format!("{}, {}", state.name, state.state_label()));
+    }
+    let distinct: std::collections::BTreeSet<_> = builds.iter().map(Build::state_label).collect();
+    assert_eq!(distinct.len(), 4);
+
+    let old = BuildQueue::Known {
+        builds,
+        current: false,
+    };
+    bench.give(fleet_with([(MINI, old)]), cx);
+    assert!(
+        told(cx)
+            .iter()
+            .all(|label| label.ends_with("may be out of date"))
+    );
+}
+
+#[gpui_kit::test]
+fn a_huge_file_is_refused_and_huge_answers_do_not_break_the_canvas(cx: &mut TestAppContext) {
+    let runs: Vec<_> = (0..3000)
+        .map(|ix| json!({"id": format!("r{ix}"), "machine": "a", "title": "T", "model": "M"}))
+        .collect();
+    let file = json!({"source": "test", "runs": runs, "machines": [
+        {"id": "a", "name": "A", "kind": "server", "system": "Linux", "cores": 8,
+         "memory_total_gb": 24, "readings": []}]});
+    let refused = live::Snapshot::parse(&file.to_string()).err().unwrap();
+    assert!(refused.contains("fit on one canvas"), "{refused}");
+
+    let bench = Bench::open(WIDE, cx);
+    let mut fleet = fleet();
+    fleet.runs = (0..3000)
+        .map(|ix| another_run(&format!("r{ix}"), MINI))
+        .collect();
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().clone();
+        host.update(cx, |host, cx| host.refresh(fleet, cx));
+        assert_eq!(host.read(cx).fleet.runs.len(), host::MOST_RUNS);
+    });
+}

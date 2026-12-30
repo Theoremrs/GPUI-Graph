@@ -72,7 +72,7 @@ impl Preferences {
                 .unwrap_or(default.highlight),
             highlight_color: words("highlight_color")
                 .and_then(|hex| Rgba::try_from(hex).ok())
-                .map(Hsla::from),
+                .map(|color| Hsla::from(color).alpha(1.0)),
             scroll: words("scrolling")
                 .and_then(scroll_from)
                 .unwrap_or(default.scroll),
@@ -155,7 +155,11 @@ fn save(file: &Path, preferences: &Preferences) -> std::io::Result<()> {
 
 /// Where this user's choices are kept.
 pub fn file() -> Option<PathBuf> {
-    let folder = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    // An empty or relative one would leave files wherever Fleet was started.
+    let folder = |name: &str| {
+        let folder = PathBuf::from(std::env::var_os(name)?);
+        folder.is_absolute().then_some(folder)
+    };
     let settings = if cfg!(target_os = "macos") {
         folder("HOME")?.join("Library/Application Support/Fleet")
     } else if cfg!(windows) {
@@ -183,6 +187,7 @@ pub fn init(file: Option<PathBuf>, cx: &mut App) {
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("cmd-w", CloseSettings, Some("FleetSettings")),
+        KeyBinding::new("ctrl-w", CloseSettings, Some("FleetSettings")),
     ]);
     cx.on_action(|_: &OpenSettings, cx| open(cx));
 }

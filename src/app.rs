@@ -265,7 +265,14 @@ impl FleetApp {
         });
     }
 
+    /// Where the camera is, or will be once it has arrived.
     fn camera(&self, cx: &App) -> Home {
+        if let Some(glide) = &self.glide {
+            return Home {
+                transform: glide.to,
+                framed_in: glide.then_resume,
+            };
+        }
         let canvas = self.canvas.read(cx);
         Home {
             transform: canvas.transform(),
@@ -311,6 +318,8 @@ impl FleetApp {
         // In the narrowed view the minimap would cover the bottom runs.
         self.canvas.update(cx, |canvas, cx| {
             canvas.set_show_corner_minimap(view == View::Fleet, cx);
+            // The pane is about one card.
+            canvas.clear_multi_selection(cx);
         });
         if view == View::Fleet {
             if let Some(home) = self.home.take() {

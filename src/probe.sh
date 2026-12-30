@@ -88,8 +88,8 @@ echo "$agents" | while read -r pid kind kb used doing; do
     "$pid" "$kind" "$kb" "$used" "$status" "$seen" "$(echo "$where" | tr "$T" ' ')" "$branch" "$doing" "$name"
 done
 # The build scheduler's own list, where this machine has one. Its status names commands, folders and
-# owners, so only what is listed under `keep` leaves this machine, with the name of the repository a
-# waiting launcher works in. It has a few seconds; whatever goes wrong leaves the queue unknown.
+# owners, so nothing of it is passed on as it is. `keep` checks each part that leaves this machine:
+# the handle, numbers, whether disk space is missing, and the name of the repository. It has a few seconds; whatever goes wrong leaves the queue unknown.
 tool=$(command -v theorem-build || echo "$HOME/.local/bin/theorem-build")
 if [ -x "$tool" ]; then
   builds=$(python3 - "$tool" 2>/dev/null <<'PY'
@@ -97,11 +97,11 @@ import json, os, re, signal, subprocess, sys
 MOST = 1 << 19
 def late(*_): raise TimeoutError
 signal.signal(signal.SIGALRM, late)
-def read(*args):
+def read(*args, fine=(0,)):
     child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         text = child.stdout.read(MOST + 1)
-        if len(text) > MOST or child.wait(): raise ValueError
+        if len(text) > MOST or child.wait() not in fine: raise ValueError
         return text.decode("utf-8", "replace")
     finally:
         if child.poll() is None: child.kill()
@@ -121,34 +121,48 @@ def folders(pids):
             except OSError: pass
         return found
     found, pid = {}, None
-    for line in read("lsof", "-a", "-d", "cwd", "-Fpn", "-p", ",".join(pids)).splitlines() if pids else ():
+    # It fails when one of several processes has just ended, and still lists the others.
+    for line in read("lsof", "-a", "-d", "cwd", "-Fpn", "-p", ",".join(pids), fine=(0, 1)).splitlines() if pids else ():
+        if not line: continue
         if line[0] == "p": pid = line[1:]
         elif line[0] == "n": found[pid] = line[1:]
     return found
 def launcher(entry):
     match = re.match(r"sched(\d+)$", str(entry.get("handle")))
     return match and match.group(1)
-names = {}
+def folder_of(entry):
+    folder = entry.get("cwd")
+    return folder if isinstance(folder, str) else None
+def repository(url):
+    # The last part of the path, never the host in front of it.
+    path = re.sub(r"^\w[\w+.-]*://[^/]*", "", url) if "://" in url else url.split(":", 1)[-1]
+    name = path.rstrip("/").split("/")[-1]
+    name = name[:-4] if name.endswith(".git") else name
+    return name if re.match(r"[\w.\- ]{1,60}$", name) else None
+where, names = {}, {}
 # A name is a kindness. Running out of time for it must not cost the queue.
 signal.alarm(3)
 try:
     # A ticket is held by its launcher, so the process it names is the one that waits.
     where = folders(sorted({launcher(e) for e in waiting if launcher(e)}))
-    for folder in {**{None: None}, **{f: f for f in where.values()}, **{e.get("cwd"): 1 for e in running}}:
-        if not folder: continue
-        try: url = read("git", "-C", folder, "config", "--get", "remote.origin.url").strip()
-        except ValueError: continue
-        name = re.split(r"[/:]", url.rstrip("/"))[-1]
-        name = name[:-4] if name.endswith(".git") else name
-        if re.match(r"[\w.\- ]{1,60}$", name): names[folder] = name
-except Exception: where = {} if "where" not in globals() else where
+except (OSError, ValueError): pass
+except TimeoutError: signal.alarm(1)
+try:
+    for folder in sorted({f for f in [*where.values(), *map(folder_of, running)] if f}):
+        try: name = repository(read("git", "-C", folder, "config", "--get", "remote.origin.url").strip())
+        except (OSError, ValueError): continue
+        if name: names[folder] = name
+except TimeoutError: pass
 signal.alarm(0)
 def keep(entry, folder):
-    kept = {k: entry[k] for k in ("handle", "check", "sequence", "slot", "waiting_for") if k in entry}
+    kept = {k: entry[k] for k in ("sequence", "slot") if type(entry.get(k)) is int}
+    if re.match(r"[\w.\-]{1,80}$", str(entry.get("handle", ""))): kept["handle"] = str(entry["handle"])
+    if entry.get("check") == "cargo": kept["check"] = "cargo"
+    if entry.get("waiting_for") is not None: kept["waiting_for"] = "disk" if entry["waiting_for"] == "disk" else "other"
     if folder in names: kept["name"] = names[folder]
     return kept
 print(json.dumps({
-    "running": [keep(e, e.get("cwd")) for e in running],
+    "running": [keep(e, folder_of(e)) for e in running],
     "waiting": [keep(e, where.get(launcher(e))) for e in waiting]}, separators=(",", ":")))
 PY
   ) && say builds "$builds"

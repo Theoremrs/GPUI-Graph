@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::builds::{Build, BuildQueue, from_board};
 use crate::collect::{Agent, Host, Queued, Report};
 use crate::delta::{Saved, matched_thread};
+use crate::host::{MOST_MACHINES, MOST_RUNS};
 use crate::telemetry::{
     FRESH_FOR_S, Fleet, Job, Kind, Link, Machine, Memory, Origin, Reading, Run, RunState,
     seconds_of_day,
@@ -103,6 +104,11 @@ impl Snapshot {
                 Ok::<_, String>(live)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if machines.len() > MOST_MACHINES || runs.len() > MOST_RUNS {
+            return Err(format!(
+                "more than {MOST_MACHINES} machines or {MOST_RUNS} runs do not fit on one canvas"
+            ));
+        }
         let mut ids = BTreeSet::new();
         if machines
             .iter()

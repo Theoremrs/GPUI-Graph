@@ -115,15 +115,23 @@ pub fn from_board(board: &Value) -> Option<Vec<Build>> {
     for (key, ..) in &entries {
         *seen.entry(key).or_default() += 1;
     }
+    let mut used = BTreeSet::new();
     Some(
         entries
             .iter()
             .enumerate()
             .map(|(row, (key, entry, compiling))| Build {
-                id: if seen[key.as_str()] == 1 {
-                    key.clone()
-                } else {
-                    format!("{key}/{}", entry["sequence"].as_u64().unwrap_or(row as u64))
+                id: {
+                    let mut id = match entry["sequence"].as_u64() {
+                        Some(sequence) if seen[key.as_str()] > 1 => format!("{key}/{sequence}"),
+                        _ => key.clone(),
+                    };
+                    // Two cards must never share an identity, whatever the board says.
+                    if !used.insert(id.clone()) {
+                        id = format!("{id}#{row}");
+                        used.insert(id.clone());
+                    }
+                    id
                 },
                 name: name_of(entry),
                 state: match (compiling, &entry["waiting_for"]) {
