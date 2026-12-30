@@ -263,6 +263,36 @@ fn several_cards_are_chosen_and_moved_together(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn modifier_clicks_inside_a_card_keep_keyboard_focus(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let mini = machine(MINI);
+    let mini_card = bench.card(&mini, cx);
+    let focused_card = |cx: &mut TestAppContext| {
+        bench.with(cx, |app, window, cx| {
+            app.read(cx).canvas().read(cx).focused_placement(window)
+        })
+    };
+    let mut both = vec![mini.clone(), Subject::Queue];
+    both.sort();
+    for held in [SHIFT, ADD] {
+        let grip = bench.grip(&mini, cx);
+        bench.click_at(grip, Modifiers::default(), cx);
+        assert_eq!(focused_card(cx).as_ref(), Some(&mini_card));
+
+        let job = bench.with(cx, |_, window, _| {
+            window.find("fleet-job-docs").bounds().center()
+        });
+        bench.click_at(job, held, cx);
+        assert_eq!(bench.chosen(cx), both, "{held:?}");
+        assert_eq!(focused_card(cx), None, "the job keeps focus with {held:?}");
+
+        bench.click_at(job, held, cx);
+        assert_eq!(bench.chosen(cx), [mini.clone()], "{held:?}");
+        assert_eq!(focused_card(cx), None, "the job keeps focus with {held:?}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_box_chooses_what_is_completely_inside(cx: &mut TestAppContext) {
     let bench = Bench::open(WIDE, cx);
     let card = bench.card(&machine(MINI), cx);

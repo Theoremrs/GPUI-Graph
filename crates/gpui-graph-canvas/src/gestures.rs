@@ -194,22 +194,24 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // What was pressed inside the node keeps the focus it took.
+        let is_ours = !window.default_prevented();
         let add = if cfg!(target_os = "macos") {
             event.modifiers.platform
         } else {
             event.modifiers.control
         };
         if add || event.modifiers.shift {
-            window.prevent_default();
-            self.toggle_selected(placement_id, window, cx);
+            if is_ours {
+                window.prevent_default();
+            }
+            self.toggle_selected(placement_id, is_ours, window, cx);
             return;
         }
         if !self.selection.contains(placement_id) {
             self.selection.clear();
         }
         self.select(placement_id, cx);
-        let is_ours = !window.default_prevented();
-        // What was pressed inside the node keeps the focus it took.
         if is_ours {
             self.focus_placement(placement_id, window, cx);
             window.prevent_default();
@@ -253,6 +255,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
     fn toggle_selected(
         &mut self,
         placement_id: &PlacementId,
+        focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -267,7 +270,9 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             Some(placement_id.clone())
         };
         if let Some(next) = next {
-            self.focus_placement(&next, window, cx);
+            if focus {
+                self.focus_placement(&next, window, cx);
+            }
             self.select(&next, cx);
         }
         self.keep_only_several();
