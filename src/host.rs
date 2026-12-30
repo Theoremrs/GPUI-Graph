@@ -15,9 +15,10 @@ use gpui_graph_canvas::{
     EdgePresentationStyle, EdgePresenter, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs,
     NodeMenu, NodeTone,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::{AnyElement, App, Context, Hsla, Window};
 
-use crate::app::ToggleBuildQueue;
+use crate::app::{FitFleet, ToggleBuildQueue};
 use crate::builds::BuildQueue;
 use crate::cards::{
     MACHINE_HEIGHT, MACHINE_WIDTH, NEXT_JOB_PORT, OFFLINE_HEIGHT, QUEUE_HEIGHT, QUEUE_WIDTH,
@@ -26,7 +27,8 @@ use crate::cards::{
 use crate::history::{BRANCHES, Branch, Checkout, History};
 use crate::look::{level_color, strained};
 use crate::queues::{BUILD_PREFIX, Queues};
-use crate::shelf::{BUILD_HEIGHT, BUILD_WIDTH, LEAD, nearest_room, room_below};
+use crate::settings::{self, OpenSettings};
+use crate::shelf::{BUILD_HEIGHT, BUILD_WIDTH, LEAD, beside_others, nearest_room};
 use crate::telemetry::{Fleet, Job, Level, Machine, Origin, Run, RunState, Strain, best_place};
 
 const QUEUE_ID: &str = "queue";
@@ -75,8 +77,12 @@ enum Light {
     Strained,
     Receding,
     Simulated,
+    /// Beside the build queue that is lit up.
+    Beside,
     /// Between a machine and a build in its queue.
     Queued,
+    /// The same, for the queue that is lit up.
+    Lit,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -113,6 +119,8 @@ pub struct FleetHost {
     last_run: Option<String>,
     preview: Option<Preview>,
     queues: Queues,
+    /// The machine whose queue was last opened or chosen from.
+    queue_in_hand: Option<String>,
     /// The canvas with the open build queues on it, while there are any.
     drawing: Option<CanvasRecord>,
     lights: Lights,
@@ -141,6 +149,7 @@ impl FleetHost {
             last_run: None,
             preview: None,
             queues: Queues::default(),
+            queue_in_hand: None,
             drawing: None,
             lights: Lights::default(),
         };
@@ -468,6 +477,7 @@ impl FleetHost {
             self.queues.close(machine);
         } else {
             self.queues.open(machine);
+            self.queue_in_hand = Some(machine.into());
             self.arrange_queues();
         }
         self.relight();
@@ -485,6 +495,14 @@ impl FleetHost {
 
     pub fn open_queues(&self) -> Vec<String> {
         self.queues.machines().map(str::to_owned).collect()
+    }
+
+    /// The machine whose open queue has the attention.
+    pub fn queue_in_hand(&self) -> Option<&str> {
+        self.queue_in_hand
+            .as_deref()
+            .filter(|machine| self.queues.is_open(machine))
+            .or_else(|| self.queues.machines().next_back())
     }
 
     /// The build queue a machine's card stands in front of, while it is open.
@@ -809,8 +827,7 @@ impl FleetHost {
                 cx.notify();
             }
             View::Fleet if !self.in_history => {
-                // The queue opened last closes first.
-                let Some(machine) = self.open_queues().pop() else {
+                let Some(machine) = self.queue_in_hand().map(str::to_owned) else {
                     return false;
                 };
                 self.toggle_queue(&machine, cx);
@@ -892,6 +909,12 @@ impl FleetHost {
     /// Redraw what lies over the canvas and decide how each wire looks.
     fn relight(&mut self) {
         self.drawing = self.queues.draw(self.base());
+        let lit = self.queue_in_hand();
+        let idle = if lit.is_some() && !self.in_history {
+            Light::Beside
+        } else {
+            Light::Idle
+        };
         let lights = self
             .connections()
             .iter()
@@ -904,7 +927,7 @@ impl FleetHost {
                         } else if run.is_some_and(|run| self.is_behind_strain(run)) {
                             Light::Strained
                         } else {
-                            Light::Idle
+                            idle
                         }
                     }
                     _ if self.in_history => match &connection.from {
@@ -925,6 +948,7 @@ impl FleetHost {
                             {
                                 Light::Receding
                             }
+                            Some((machine, _)) if lit == Some(machine) => Light::Lit,
                             Some(_) => Light::Queued,
                             None => Light::Simulated,
                         }
@@ -985,6 +1009,17 @@ impl GraphCanvasHost for FleetHost {
     fn select_placement(&mut self, placement_id: Option<PlacementId>, cx: &mut Context<Self>) {
         if let Some(Subject::Run(run)) = placement_id.as_ref().and_then(|id| self.subject(id)) {
             self.last_run = Some(run);
+        }
+        if placement_id.is_none() && self.view != View::Fleet {
+            // The pane is still about something.
+            return;
+        }
+        if let Some(Subject::Machine(machine) | Subject::Build(machine, _)) =
+            placement_id.as_ref().and_then(|id| self.subject(id))
+            && self.queues.is_open(&machine)
+        {
+            self.queue_in_hand = Some(machine);
+            self.relight();
         }
         self.selected = placement_id;
         cx.notify();
@@ -1058,7 +1093,10 @@ impl GraphCanvasHost for FleetHost {
 
     fn placement_accent(&self, placement_id: &PlacementId, cx: &App) -> Option<Hsla> {
         if self.placement_tone(placement_id, cx) != NodeTone::Stale {
-            return None;
+            return match self.subject(placement_id)? {
+                Subject::Machine(id) | Subject::Build(id, _) => self.glow_of(&id, cx),
+                _ => None,
+            };
         }
         let level = match self.subject(placement_id)? {
             Subject::Machine(id) => self.fleet.machine(&id)?.health().level,
@@ -1143,8 +1181,6 @@ impl GraphCanvasHost for FleetHost {
         if self.in_history {
             return;
         }
-        // The canvas draws a card dropped onto others below them. Make that its place, or it would
-        // be somewhere else than everything new is kept clear of.
         if let Some(at) = self.position_of(subject.clone()) {
             let others: Vec<_> = self
                 .base()
@@ -1156,7 +1192,7 @@ impl GraphCanvasHost for FleetHost {
                     Some(self.space_of(subject, other.position))
                 })
                 .collect();
-            let free = room_below(self.space_of(&subject, at), &others);
+            let free = beside_others(self.space_of(&subject, at), &others);
             if free != at {
                 let _ = self.owner.move_placement(canvas_id, placement_id, free);
             }
@@ -1177,10 +1213,27 @@ impl GraphCanvasHost for FleetHost {
         if self.in_history {
             return None;
         }
-        let open = self.queues.is_open(&id);
+        let does = if self.queues.is_open(&id) {
+            "Hide Build Queue"
+        } else {
+            "Show Build Queue"
+        };
         Some(Rc::new(move |menu, _, _| {
-            menu.menu_with_check("Build Queue", open, Box::new(ToggleBuildQueue))
+            menu.menu_with_icon(does, IconName::Hammer, Box::new(ToggleBuildQueue))
         }))
+    }
+
+    fn plane_menu(&self, _: &App) -> Option<NodeMenu> {
+        Some(Rc::new(|menu, _, _| {
+            menu.menu("Fit to View", Box::new(FitFleet))
+                .separator()
+                .menu("Settings…", Box::new(OpenSettings))
+        }))
+    }
+
+    /// A build stands where its turn is.
+    fn is_draggable(&self, placement_id: &PlacementId, _: &App) -> bool {
+        !matches!(self.subject(placement_id), Some(Subject::Build(..)))
     }
 
     fn render_host_node(
@@ -1217,7 +1270,9 @@ impl EdgePresenter for FleetWires {
     ) -> Option<EdgePresentationStyle> {
         let palette = CanvasPalette::of(cx);
         let (stroke_color, stroke_width_px) = match self.light(connection)? {
-            Light::Idle | Light::Queued => (palette.idle, 1.25),
+            Light::Lit => settings::highlight(cx).map_or((palette.idle, 1.25), |lit| (lit, 1.5)),
+            Light::Beside if settings::highlight(cx).is_some() => (palette.idle.opacity(0.4), 1.25),
+            Light::Idle | Light::Beside | Light::Queued => (palette.idle, 1.25),
             Light::Strained => (strained(cx), 2.0),
             Light::Receding => (palette.idle.opacity(0.35), 1.0),
             Light::Simulated => (palette.active, 1.75),
@@ -1236,8 +1291,8 @@ impl EdgePresenter for FleetWires {
         let light = self.light(connection).unwrap_or_default();
         EdgeDecoration {
             emphasis: match light {
-                Light::Strained | Light::Simulated => EdgeEmphasis::Active,
-                Light::Idle | Light::Queued => EdgeEmphasis::Normal,
+                Light::Strained | Light::Simulated | Light::Lit => EdgeEmphasis::Active,
+                Light::Idle | Light::Beside | Light::Queued => EdgeEmphasis::Normal,
                 Light::Receding => EdgeEmphasis::Quiet,
             },
             arrow: false,

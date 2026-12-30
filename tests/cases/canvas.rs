@@ -1,0 +1,599 @@
+//! Moving around the canvas as in React Flow, the highlight of a build queue, and the settings.
+
+use super::*;
+use gpui_graph::PlacementId;
+use gpui_graph_canvas::ScrollGesture;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _};
+use gpui_kit::{Hsla, Modifiers, MouseButton, Pixels, Point, ScrollDelta, point};
+use settings::Preferences;
+
+const ADD: Modifiers = Modifiers {
+    control: !cfg!(target_os = "macos"),
+    platform: cfg!(target_os = "macos"),
+    alt: false,
+    shift: false,
+    function: false,
+};
+const SHIFT: Modifiers = Modifiers {
+    shift: true,
+    control: false,
+    platform: false,
+    alt: false,
+    function: false,
+};
+
+fn machine(id: &str) -> Subject {
+    Subject::Machine(id.into())
+}
+
+fn run(id: &str) -> Subject {
+    Subject::Run(id.into())
+}
+
+impl Bench {
+    fn card(&self, subject: &Subject, cx: &mut TestAppContext) -> PlacementId {
+        self.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().read(cx);
+            let build =
+                |machine: &String, id: &String| PlacementId::new(format!("build/{machine}/{id}"));
+            match subject {
+                Subject::Build(machine, id) => build(machine, id),
+                _ => host.placement_of(subject.clone()).unwrap().clone(),
+            }
+        })
+    }
+
+    /// Just inside the upper left corner of a card, clear of its buttons.
+    fn grip(&self, subject: &Subject, cx: &mut TestAppContext) -> Point<Pixels> {
+        let card = self.card(subject, cx);
+        self.with(cx, |app, _, cx| {
+            let rect = app.read(cx).canvas().read(cx).node_bounds()[&card];
+            point(px(rect.x + 8.0), px(rect.y + 8.0))
+        })
+    }
+
+    /// A place on the plane with no card near it.
+    fn empty(&self, cx: &mut TestAppContext) -> Point<Pixels> {
+        self.with(cx, |app, _, cx| {
+            let canvas = app.read(cx).canvas().read(cx);
+            let view = canvas.viewport_bounds().unwrap();
+            let nodes = canvas.node_bounds();
+            for y in (60..800).step_by(20) {
+                for x in (60..1300).step_by(20) {
+                    let spot = CanvasRect::new(x as f32 - 20.0, y as f32 - 20.0, 40.0, 40.0);
+                    let at = point(px(x as f32), px(y as f32));
+                    if view.contains(&at)
+                        && nodes.values().all(|n| !n.intersects_with_gap(&spot, 0.0))
+                    {
+                        return at;
+                    }
+                }
+            }
+            panic!("the canvas is full");
+        })
+    }
+
+    fn click_at(&self, at: Point<Pixels>, held: Modifiers, cx: &mut TestAppContext) {
+        self.with(cx, |_, window, cx| {
+            window.change_modifiers(held, cx);
+            window.pointer_move(at, None, cx);
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_up(at, MouseButton::Left, cx);
+            window.change_modifiers(Modifiers::default(), cx);
+        });
+        self.rest(cx);
+    }
+
+    fn drag(&self, from: Point<Pixels>, by: (f32, f32), held: Modifiers, cx: &mut TestAppContext) {
+        self.with(cx, |_, window, cx| {
+            window.change_modifiers(held, cx);
+            window.drag(from, from + point(px(by.0), px(by.1)), cx);
+            window.change_modifiers(Modifiers::default(), cx);
+        });
+        self.rest(cx);
+    }
+
+    fn chosen(&self, cx: &mut TestAppContext) -> Vec<Subject> {
+        self.with(cx, |app, _, cx| {
+            let app = app.read(cx);
+            let host = app.host().read(cx);
+            let mut chosen: Vec<_> = app
+                .canvas()
+                .read(cx)
+                .selected_placements(cx)
+                .iter()
+                .filter_map(|id| host.subject(id))
+                .collect();
+            chosen.sort();
+            chosen
+        })
+    }
+}
+
+fn moved(before: &CanvasRect, after: &CanvasRect) -> (f32, f32) {
+    (after.x - before.x, after.y - before.y)
+}
+
+fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).abs() < 0.6 && (a.1 - b.1).abs() < 0.6
+}
+
+// Gestures
+
+#[gpui_kit::test]
+fn a_card_is_dragged_from_anywhere_and_a_click_never_nudges_it(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let mini = machine(MINI);
+    let before = drawn(&bench, cx);
+    let zoom = bench.camera(cx).zoom;
+    // The foot of the card, far from its header.
+    let foot = {
+        let card = bench.card(&mini, cx);
+        bench.with(cx, |app, _, cx| {
+            let rect = app.read(cx).canvas().read(cx).node_bounds()[&card];
+            point(px(rect.x + 40.0), px(rect.bottom() - 6.0))
+        })
+    };
+    bench.drag(foot, (1.0, 1.0), Modifiers::default(), cx);
+    assert_eq!(drawn(&bench, cx), before, "a hand is never quite still");
+    assert_eq!(bench.chosen(cx), std::slice::from_ref(&mini));
+
+    bench.drag(foot, (-30.0, 6.0), Modifiers::default(), cx);
+    let after = drawn(&bench, cx);
+    let went = moved(&before[&mini], &after[&mini]);
+    assert!(near(went, (-30.0 / zoom, 6.0 / zoom)), "{went:?} {zoom}");
+}
+
+#[gpui_kit::test]
+fn cards_can_be_taken_beyond_where_the_graph_began(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.press("cmd--", cx);
+    bench.press("cmd--", cx);
+    let queue = Subject::Queue;
+    let before = drawn(&bench, cx);
+    let zoom = bench.camera(cx).zoom;
+    let at = bench.grip(&queue, cx);
+    let by = (60.0 - f32::from(at.x), 0.0);
+    assert!(before[&queue].x + by.0 / zoom < 0.0, "far enough to matter");
+    bench.drag(at, by, Modifiers::default(), cx);
+    let after = drawn(&bench, cx);
+    let went = moved(&before[&queue], &after[&queue]);
+    assert!(near(went, (by.0 / zoom, 0.0)), "{went:?} {by:?} {zoom}");
+}
+
+#[gpui_kit::test]
+fn a_dragged_card_passes_over_others_without_moving_them(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let before = drawn(&bench, cx);
+    let (mini, build) = (machine(MINI), machine(BUILD));
+    let (from, over) = (bench.grip(&mini, cx), bench.grip(&build, cx));
+    bench.with(cx, |app, window, cx| {
+        window.pointer_move(from, None, cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(
+            from + point(px(10.0), px(10.0)),
+            Some(MouseButton::Left),
+            cx,
+        );
+        window.pointer_move(over, Some(MouseButton::Left), cx);
+        let app = app.read(cx);
+        let (host, canvas) = (app.host().read(cx), app.canvas().read(cx));
+        let layout = canvas.last_resolved_layout().unwrap();
+        for (subject, was) in &before {
+            let card = host.placement_of(subject.clone()).unwrap();
+            let is = layout.node_rects[card];
+            if *subject == mini {
+                assert!(near((is.x, is.y), (before[&build].x, before[&build].y)));
+            } else {
+                assert_eq!((is.x, is.y), (was.x, was.y), "{subject:?} stays");
+            }
+        }
+        window.pointer_up(over, MouseButton::Left, cx);
+    });
+    bench.rest(cx);
+    let after = drawn(&bench, cx);
+    assert_nothing_overlaps(&after);
+    for (subject, was) in &before {
+        if *subject != mini {
+            assert_eq!(&after[subject], was, "{subject:?}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_click_on_the_plane_clears_the_selection_and_a_drag_pans(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let at = bench.grip(&machine(MINI), cx);
+    bench.click_at(at, Modifiers::default(), cx);
+    assert_eq!(bench.chosen(cx), [machine(MINI)]);
+    let (empty, before) = (bench.empty(cx), bench.camera(cx));
+    bench.drag(empty, (40.0, 25.0), Modifiers::default(), cx);
+    let after = bench.camera(cx);
+    assert!(near(
+        (after.pan_x - before.pan_x, after.pan_y - before.pan_y),
+        (40.0, 25.0)
+    ));
+    assert_eq!(bench.chosen(cx), [machine(MINI)], "panning is not choosing");
+    let empty = bench.empty(cx);
+    bench.click_at(empty, Modifiers::default(), cx);
+    assert!(bench.chosen(cx).is_empty());
+
+    // With a machine open, the pane is still about it.
+    bench.press("cmd-j", cx);
+    let open = bench.chosen(cx);
+    let empty = bench.empty(cx);
+    bench.click_at(empty, Modifiers::default(), cx);
+    assert_eq!(bench.chosen(cx), open);
+}
+
+#[gpui_kit::test]
+fn several_cards_are_chosen_and_moved_together(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let (mini, build, laptop) = (machine(MINI), machine(BUILD), machine(LAPTOP));
+    let at = bench.grip(&mini, cx);
+    bench.click_at(at, Modifiers::default(), cx);
+    for other in [&build, &laptop, &laptop] {
+        let at = bench.grip(other, cx);
+        bench.click_at(at, ADD, cx);
+    }
+    let mut both = vec![mini.clone(), build.clone()];
+    both.sort();
+    assert_eq!(bench.chosen(cx), both, "a second click lets go again");
+
+    let before = drawn(&bench, cx);
+    let zoom = bench.camera(cx).zoom;
+    let at = bench.grip(&build, cx);
+    bench.drag(at, (-30.0, 0.0), Modifiers::default(), cx);
+    bench.press("left", cx);
+    bench.press("shift-left", cx);
+    let after = drawn(&bench, cx);
+    for card in &both {
+        let by = moved(&before[card], &after[card]);
+        assert!(near(by, (-30.0 / zoom - 25.0, 0.0)), "{card:?} {by:?}");
+    }
+    assert_eq!(after[&laptop], before[&laptop]);
+    assert_eq!(bench.chosen(cx), both);
+
+    bench.press("escape", cx);
+    assert_eq!(bench.chosen(cx).len(), 1, "Escape leaves one of them");
+    let at = bench.grip(&laptop, cx);
+    bench.click_at(at, Modifiers::default(), cx);
+    assert_eq!(bench.chosen(cx), [laptop]);
+}
+
+#[gpui_kit::test]
+fn a_box_chooses_what_is_completely_inside(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let card = bench.card(&machine(MINI), cx);
+    let (from, to) = bench.with(cx, |app, _, cx| {
+        let nodes = app.read(cx).canvas().read(cx).node_bounds();
+        let mini = nodes[&card];
+        // Around the machine, and through the middle of its runs.
+        let from = point(px(mini.x - 6.0), px(mini.y - 6.0));
+        let to = point(px(mini.right() + 120.0), px(mini.bottom() + 6.0));
+        (from, to)
+    });
+    let before = bench.camera(cx);
+    bench.with(cx, |_, window, cx| {
+        window.change_modifiers(SHIFT, cx);
+        window.pointer_move(from, None, cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(
+            from + point(px(40.0), px(20.0)),
+            Some(MouseButton::Left),
+            cx,
+        );
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        let drawn = window.find("gwb-selection-box").bounds();
+        assert!((f32::from(drawn.size.width) - f32::from(to.x - from.x)).abs() < 1.0);
+        window.pointer_up(to, MouseButton::Left, cx);
+        assert!(window.find_all("gwb-selection-box").is_empty());
+        window.change_modifiers(Modifiers::default(), cx);
+    });
+    bench.rest(cx);
+    assert_eq!(bench.chosen(cx), [machine(MINI)]);
+    assert_eq!(bench.camera(cx), before, "the box does not pan");
+}
+
+#[gpui_kit::test]
+fn scrolling_does_what_was_chosen_and_pinching_always_zooms(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let wheel = ScrollDelta::Lines(point(0.0, 1.0));
+    let fingers = ScrollDelta::Pixels(point(px(0.0), px(20.0)));
+    let scroll = |delta, held, cx: &mut TestAppContext| {
+        let before = bench.camera(cx);
+        bench.with(cx, |_, window, cx| {
+            window.change_modifiers(held, cx);
+            window.scroll("gwb-spatial-viewport", delta, cx);
+            window.change_modifiers(Modifiers::default(), cx);
+        });
+        bench.rest(cx);
+        let after = bench.camera(cx);
+        after.zoom != before.zoom
+    };
+    let still = Modifiers::default();
+    for (choice, wheel_zooms, fingers_zoom) in [
+        (ScrollGesture::ByDevice, true, false),
+        (ScrollGesture::Pan, false, false),
+        (ScrollGesture::Zoom, true, true),
+    ] {
+        bench.with(cx, |_, _, cx| {
+            settings::change(cx, |p| p.scroll = choice);
+        });
+        assert_eq!(scroll(wheel, still, cx), wheel_zooms, "{choice:?}");
+        assert_eq!(scroll(fingers, still, cx), fingers_zoom, "{choice:?}");
+        assert!(scroll(fingers, ADD, cx), "{choice:?} with the zoom key");
+    }
+    // As far back as forth.
+    bench.press("cmd-0", cx);
+    let before = bench.camera(cx).zoom;
+    for lines in [1.0, 1.0, -2.0] {
+        scroll(ScrollDelta::Lines(point(0.0, lines)), still, cx);
+    }
+    assert!((bench.camera(cx).zoom - before).abs() < 1e-3);
+}
+
+#[gpui_kit::test]
+fn a_double_click_zooms_in_on_that_place(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.press("cmd--", cx);
+    let before = bench.camera(cx);
+    let at = bench.empty(cx);
+    let top = bench.with(cx, |app, _, cx| {
+        app.read(cx)
+            .canvas()
+            .read(cx)
+            .viewport_bounds()
+            .unwrap()
+            .origin
+    });
+    let local = (f32::from(at.x - top.x), f32::from(at.y - top.y));
+    let under = |camera: ViewportTransform| {
+        (
+            (local.0 - camera.pan_x) / camera.zoom,
+            (local.1 - camera.pan_y) / camera.zoom,
+        )
+    };
+    bench.with(cx, |_, window, cx| {
+        let offset = point(px(local.0), px(local.1));
+        window.click_with_options(
+            "gwb-spatial-viewport",
+            gpui_kit::test::ClickOptions::new()
+                .with_offset(offset)
+                .with_count(2),
+            cx,
+        );
+    });
+    let started = std::time::Instant::now();
+    while started.elapsed().as_millis() < 260 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        bench.with(cx, |_, window, cx| window.render_frame(cx));
+    }
+    let after = bench.camera(cx);
+    assert!((after.zoom - before.zoom * 2.0).abs() < 1e-3, "{after:?}");
+    assert!(near(under(before), under(after)));
+}
+
+#[gpui_kit::test]
+fn the_camera_follows_a_card_held_at_the_edge(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let mini = machine(MINI);
+    let from = bench.grip(&mini, cx);
+    let before = bench.camera(cx);
+    let edge = bench.with(cx, |app, _, cx| {
+        let view = app.read(cx).canvas().read(cx).viewport_bounds().unwrap();
+        point(from.x, view.bottom() - px(4.0))
+    });
+    let card = bench.card(&mini, cx);
+    bench.with(cx, |app, window, cx| {
+        window.pointer_move(from, None, cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(edge, Some(MouseButton::Left), cx);
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(12));
+            window.render_frame(cx);
+        }
+        let canvas = app.read(cx).canvas().read(cx);
+        assert!(canvas.transform().pan_y < before.pan_y - 20.0);
+        let held = canvas.node_bounds()[&card];
+        assert!(near(
+            (held.x + 8.0, held.y + 8.0),
+            (edge.x.into(), edge.y.into())
+        ));
+        window.pointer_up(edge, MouseButton::Left, cx);
+    });
+    let let_go = bench.camera(cx);
+    bench.rest(cx);
+    assert_eq!(bench.camera(cx), let_go, "and stops with it");
+}
+
+#[gpui_kit::test]
+fn a_build_keeps_its_place_and_dragging_it_pans(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.toggle(MINI, cx);
+    let build = Subject::Build(MINI.into(), "m2".into());
+    let (cards, before) = (drawn(&bench, cx), bench.camera(cx));
+    let at = bench.grip(&build, cx);
+    bench.drag(at, (-40.0, 30.0), Modifiers::default(), cx);
+    assert_eq!(drawn(&bench, cx), cards);
+    let after = bench.camera(cx);
+    assert!(near(
+        (after.pan_x - before.pan_x, after.pan_y - before.pan_y),
+        (-40.0, 30.0)
+    ));
+    assert_eq!(bench.chosen(cx), [build]);
+}
+
+// The highlight
+
+/// The colours of the wires to each machine's builds, and of all others.
+fn wire_colors(bench: &Bench, cx: &mut TestAppContext) -> (Vec<(String, Hsla)>, Vec<Hsla>) {
+    bench.with(cx, |app, _, cx| {
+        let host = app.read(cx).host().read(cx);
+        let presenter = host.edge_presenter();
+        let (mut queued, mut others) = (Vec::new(), Vec::new());
+        for wire in host.connections() {
+            let style = presenter.style(wire, host.owner(cx), cx).unwrap();
+            let id = wire.connection_id.as_str();
+            match id.strip_prefix("queued/build/") {
+                Some(rest) => {
+                    let machine = rest.split('/').next().unwrap();
+                    queued.push((machine.to_owned(), style.stroke_color));
+                }
+                None => others.push(style.stroke_color),
+            }
+        }
+        (queued, others)
+    })
+}
+
+#[gpui_kit::test]
+fn the_queue_in_hand_is_lit_and_the_rest_steps_back(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let calm = wire_colors(&bench, cx).1;
+    let green = bench.with(cx, |_, _, cx| cx.theme().green);
+    let lit = |machine: &str, color: Hsla, cx: &mut TestAppContext| {
+        let (queued, others) = wire_colors(&bench, cx);
+        assert!(queued.iter().any(|(owner, _)| owner == machine));
+        for (owner, is) in &queued {
+            assert_eq!(*is == color, owner == machine, "{owner}");
+        }
+        assert!(others.iter().zip(&calm).any(|(is, was)| is.a < was.a));
+    };
+    bench.toggle(MINI, cx);
+    lit(MINI, green, cx);
+    bench.toggle(BUILD, cx);
+    lit(BUILD, green, cx);
+    let at = bench.grip(&Subject::Build(MINI.into(), "m1".into()), cx);
+    bench.click_at(at, Modifiers::default(), cx);
+    lit(MINI, green, cx);
+    // Looking at something else does not put the light out.
+    let at = bench.grip(&run("link-check"), cx);
+    bench.click_at(at, Modifiers::default(), cx);
+    lit(MINI, green, cx);
+
+    let pink = gpui_kit::hsla(0.9, 0.8, 0.6, 1.0);
+    bench.with(cx, |_, _, cx| {
+        settings::change(cx, |p| p.highlight_color = Some(pink));
+    });
+    lit(MINI, pink, cx);
+
+    bench.with(cx, |_, _, cx| settings::change(cx, |p| p.highlight = false));
+    let (queued, others) = wire_colors(&bench, cx);
+    assert!(queued.iter().all(|(_, is)| *is != pink && *is != green));
+    assert_eq!(others, calm);
+
+    bench.with(cx, |_, _, cx| settings::change(cx, |p| p.highlight = true));
+    bench.press("escape", cx);
+    lit(BUILD, pink, cx);
+    bench.press("escape", cx);
+    assert_eq!(wire_colors(&bench, cx), (Vec::new(), calm));
+}
+
+// Settings
+
+#[test]
+fn choices_are_kept_and_a_damaged_one_falls_back_alone() {
+    let chosen = Preferences {
+        highlight: false,
+        highlight_color: Some(gpui_kit::rgb(0xff8800).into()),
+        scroll: ScrollGesture::Pan,
+    };
+    let text = chosen.to_json();
+    assert!(text.contains("#ff8800"));
+    let read = Preferences::parse(&text);
+    assert_eq!(read.to_json(), text);
+    assert_eq!((read.highlight, read.scroll), (false, ScrollGesture::Pan));
+
+    assert_eq!(Preferences::parse("not json"), Preferences::default());
+    let damaged = Preferences::parse(
+        r#"{"highlight_build_queue": 7, "highlight_color": "teal-ish", "scrolling": "zoom"}"#,
+    );
+    let expected = Preferences {
+        scroll: ScrollGesture::Zoom,
+        ..Preferences::default()
+    };
+    assert_eq!(damaged, expected);
+}
+
+#[gpui_kit::test]
+fn settings_open_from_the_plane_and_apply_at_once(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Fleet/settings.json");
+    let bench = Bench::open(WIDE, cx);
+    cx.update(|cx| settings::init(Some(file.clone()), cx));
+    bench.toggle(MINI, cx);
+    let at = bench.empty(cx);
+    bench.with(cx, |_, window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+        window.render_frame(cx);
+    });
+    bench.with(cx, |_, window, cx| {
+        let item = window.find_by_label("Settings…").bounds().center();
+        window.pointer_move(item, None, cx);
+        window.pointer_down(item, MouseButton::Left, cx);
+        window.pointer_up(item, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+    let others = |cx: &mut TestAppContext| {
+        let windows = cx.update(|cx| cx.windows());
+        windows
+            .into_iter()
+            .filter(|window| window.window_id() != bench.window.window_id())
+            .collect::<Vec<_>>()
+    };
+    let opened = others(cx);
+    assert_eq!(opened.len(), 1);
+    // Asking again brings the same window forward.
+    bench.with(cx, |_, window, cx| window.press("cmd-,", cx));
+    cx.run_until_parked();
+    assert_eq!(others(cx).len(), 1);
+
+    let settings = opened[0];
+    cx.update_window(settings, |_, window, cx| {
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        let switch = window.find_by_label("Highlight").bounds().center();
+        window.pointer_move(switch, None, cx);
+        window.pointer_down(switch, MouseButton::Left, cx);
+        window.pointer_up(switch, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert!(!settings::current(cx).highlight);
+        assert!(settings::highlight(cx).is_none());
+    });
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(!Preferences::parse(&saved).highlight);
+
+    cx.update_window(settings, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(others(cx).is_empty(), "Escape closes the settings");
+    let open = bench.with(cx, |app, _, cx| app.read(cx).host().read(cx).open_queues());
+    assert_eq!(open, [MINI], "and nothing in the fleet's own window");
+}
+
+#[gpui_kit::test]
+fn a_color_picked_in_the_settings_lights_the_queue(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.toggle(MINI, cx);
+    let opening = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| settings::SettingsView::new(window, cx))
+        })
+    });
+    let (window, view) = cx.foreground_executor().block_test(opening).unwrap();
+    let orange: Hsla = gpui_kit::rgb(0xff8800).into();
+    cx.update_window(window, |_, window, cx| {
+        let color = view.read(cx).color.clone();
+        color.update(cx, |color, cx| color.select_color(orange, window, cx));
+    })
+    .unwrap();
+    let (queued, _) = wire_colors(&bench, cx);
+    assert!(queued.iter().all(|(_, is)| *is == orange), "{queued:?}");
+}

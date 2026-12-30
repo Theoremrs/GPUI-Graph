@@ -18,6 +18,7 @@ use gpui_kit::{
 use crate::builds::{BuildQueue, BuildState, Hold};
 use crate::host::{FleetHost, Subject, View};
 use crate::look::{Trace, level_color, machine_icon, plate, sparkline, strained, verdict};
+use crate::settings;
 use crate::shelf::BUILD_HEIGHT;
 use crate::telemetry::{
     self, CPU, Fit, MEMORY, Machine, Origin, Run, RunState, Strain, ago, gb, held,
@@ -283,6 +284,12 @@ impl FleetHost {
         Some(sheet.into_any_element())
     }
 
+    /// The colour that lights up a machine and its builds, while their queue is the one in hand.
+    pub fn glow_of(&self, machine: &str, cx: &App) -> Option<Hsla> {
+        settings::highlight(cx)
+            .filter(|_| self.queue_in_hand() == Some(machine) && self.open_machine().is_none())
+    }
+
     fn queue_machine_card(
         &self,
         machine: &Machine,
@@ -351,6 +358,7 @@ impl FleetHost {
         .when(health.is_strained(), |sheet| sheet.outline(tint))
         .corner_radius(CARD_RADIUS)
         .selected(args.is_selected)
+        .glow(self.glow_of(&id, cx))
         .child(args.node.drag_area(body));
         for key in [PortKey::Contents, PortKey::Provider] {
             if args.node.is_connected(&key) {
@@ -457,6 +465,7 @@ impl FleetHost {
             })
             .corner_radius(CARD_RADIUS)
             .selected(args.is_selected)
+            .glow(self.glow_of(machine, cx))
             .child(row);
         let faded = if self.recedes(Subject::Machine(machine.into())) {
             0.4

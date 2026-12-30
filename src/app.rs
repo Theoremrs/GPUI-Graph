@@ -10,7 +10,7 @@ use gpui_graph::{
     MeasuredCanvasMetrics, PlacementId, ViewportTransform,
 };
 use gpui_graph_canvas::{
-    CanvasChrome, CanvasPalette, GraphCanvasHost as _, GraphCanvasView, MinimapPresence,
+    CanvasChrome, CanvasPalette, DragBy, GraphCanvasHost as _, GraphCanvasView, MinimapPresence,
     MinimapStyle,
 };
 use gpui_kit::TestSupportExt as _;
@@ -21,12 +21,13 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, actions, div, prelude::FluentBuilder as _, px, rems,
+    KeyBinding, Menu, MenuItem, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, actions, div, prelude::FluentBuilder as _, px, rems,
 };
 
 use crate::host::{FleetHost, RUN_ROW_GAP, Subject, View};
 use crate::look::strained;
+use crate::settings::{self, OpenSettings};
 use crate::telemetry::{Fleet, Origin};
 
 pub const TOOLBAR_HEIGHT: f32 = 36.0;
@@ -69,6 +70,29 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-0", FitFleet, None),
         KeyBinding::new("cmd-q", Quit, None),
     ]);
+}
+
+#[allow(dead_code, reason = "tests have no menu bar")]
+/// The menu bar, where the system has one.
+pub fn menus() -> [Menu; 2] {
+    [
+        Menu::new("Fleet").items([
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::separator(),
+            MenuItem::action("Quit Fleet", Quit),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Machines", ShowMachines),
+            MenuItem::action("History", ShowHistory),
+            MenuItem::separator(),
+            MenuItem::action("Build Queue", ToggleBuildQueue),
+            MenuItem::action("Needs Attention", NextAttention),
+            MenuItem::separator(),
+            MenuItem::action("Zoom In", ZoomIn),
+            MenuItem::action("Zoom Out", ZoomOut),
+            MenuItem::action("Fit to View", FitFleet),
+        ]),
+    ]
 }
 
 /// Where the camera was before a machine was opened.
@@ -127,6 +151,9 @@ fn profile(compact: bool) -> DesignProfile {
         minimap_height_px,
         semantic_zoom_compact_threshold: 0.87,
         row_gap_expr: DesignExpression::constant(RUN_ROW_GAP),
+        // The host finds free places itself. Cards go wherever they are dragged, and pass over
+        // each other on the way.
+        constraints: Vec::new(),
         ..DesignProfile::compact_task()
     }
 }
@@ -165,7 +192,8 @@ impl FleetApp {
                     minimap: MinimapPresence::WhenClipped,
                     minimap_style: MinimapStyle::Quiet,
                     expand_shortcut: None,
-                    header_drag: true,
+                    drag_by: DragBy::Node,
+                    scroll: settings::current(cx).scroll,
                     focusable_nodes: true,
                     recessed_surface: true,
                 },
@@ -179,6 +207,12 @@ impl FleetApp {
         window.focus(&root_focus, cx);
         let focus = cx.on_focus_lost(window, Self::recover_focus);
         cx.observe(&host, |_, _, cx| cx.notify()).detach();
+        settings::on_change(cx, |app: &mut Self, cx| {
+            let scroll = settings::current(cx).scroll;
+            app.canvas
+                .update(cx, |canvas, cx| canvas.set_scroll_gesture(scroll, cx));
+        })
+        .detach();
         Self {
             compact: is_compact(window),
             host,
@@ -608,6 +642,12 @@ impl Render for FleetApp {
                 cx.listener(|app, _: &ShowMachines, window, cx| app.project(false, window, cx)),
             )
             .on_action(cx.listener(|app, _: &StepBack, window, cx| {
+                if app
+                    .canvas
+                    .update(cx, |canvas, cx| canvas.clear_multi_selection(cx))
+                {
+                    return;
+                }
                 if !app.host.update(cx, |host, cx| host.step_back(cx)) {
                     app.project(false, window, cx);
                 }

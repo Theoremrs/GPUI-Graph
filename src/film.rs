@@ -22,6 +22,7 @@ use crate::builds::{Build, BuildQueue, BuildState, Hold};
 use crate::fixture;
 use crate::host::Subject;
 use crate::look::{ThinIcons, set_theme, typeface_is_installed};
+use crate::settings::{self, SettingsView};
 use crate::story::{Act, Beat, Journey, script};
 use crate::telemetry::Fleet;
 
@@ -132,6 +133,62 @@ struct Shot {
     rgba: Vec<u8>,
 }
 
+/// An app that draws without showing anything. It keeps no choices from an earlier run.
+fn offscreen(theme: ThemeMode) -> HeadlessAppContext {
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_kit::platform::current_platform(true).text_system(),
+        Arc::new(ThinIcons),
+        gpui_kit::platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        bind_keys(cx);
+        settings::init(None, cx);
+        set_theme(theme, None, cx);
+        assert!(typeface_is_installed(cx), "IBM Plex Sans must be installed");
+    });
+    cx
+}
+
+fn offscreen_window((w, h): (f32, f32)) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            Point::default(),
+            size(px(w), px(h)),
+        ))),
+        focus: true,
+        show: false,
+        ..Default::default()
+    }
+}
+
+/// The settings window, each page of it.
+pub fn capture_settings(out_dir: &Path, theme: ThemeMode) {
+    std::fs::create_dir_all(out_dir).expect("create the stills folder");
+    let mut cx = offscreen(theme);
+    let opening = cx.update(|cx| {
+        gpui_kit::open_window(offscreen_window(settings::WINDOW), cx, |window, cx| {
+            cx.new(|cx| SettingsView::new(window, cx))
+        })
+    });
+    let (window, _) = cx
+        .foreground_executor()
+        .block_test(opening)
+        .expect("open offscreen window");
+    let path = out_dir.join("settings.png");
+    cx.update_window(window, |_, window, cx| {
+        for _ in 0..4 {
+            window.render_frame(cx);
+        }
+    })
+    .expect("offscreen window is open");
+    cx.capture_screenshot(window)
+        .expect("read the window's Metal framebuffer")
+        .save(&path)
+        .expect("write still");
+    println!("  still {}", path.display());
+}
+
 struct Studio {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
@@ -142,27 +199,10 @@ struct Studio {
 impl Studio {
     fn open(fleet: &Fleet, (w, h): (f32, f32), theme: ThemeMode, recording: bool) -> Self {
         let h = if recording { h + CAPTION_HEIGHT } else { h };
-        let mut cx = HeadlessAppContext::with_platform(
-            gpui_kit::platform::current_platform(true).text_system(),
-            Arc::new(ThinIcons),
-            gpui_kit::platform::current_headless_renderer,
-        );
+        let mut cx = offscreen(theme);
         let fleet = fleet.clone();
         let opening = cx.update(move |cx| {
-            gpui_kit::init(cx);
-            bind_keys(cx);
-            set_theme(theme, None, cx);
-            assert!(typeface_is_installed(cx), "IBM Plex Sans must be installed");
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    Point::default(),
-                    size(px(w), px(h)),
-                ))),
-                focus: true,
-                show: false,
-                ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, move |window, cx| {
+            gpui_kit::open_window(offscreen_window((w, h)), cx, move |window, cx| {
                 let view = cx.new(|cx| {
                     let mut app = FleetApp::new(fleet, window, cx);
                     app.real_time = false;

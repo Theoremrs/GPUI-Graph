@@ -78,11 +78,7 @@ impl BuildQueue {
         match self {
             Self::Unavailable => Some("Build queue unavailable"),
             Self::Known { current: false, .. } => Some("Build queue may be out of date"),
-            Self::Known { builds, .. }
-                if builds.iter().all(|b| b.state == BuildState::Compiling) =>
-            {
-                Some("No builds waiting")
-            }
+            Self::Known { builds, .. } if builds.is_empty() => Some("No builds waiting"),
             Self::Known { .. } => None,
         }
     }

@@ -16,6 +16,7 @@ mod look;
 mod pane;
 mod queues;
 mod replay;
+mod settings;
 mod shelf;
 mod story;
 mod telemetry;
@@ -154,6 +155,7 @@ fn main() {
                 film::capture_stills(&dir.join(folder), WIDE, theme);
                 film::capture_stills(&dir.join(folder).join("compact"), COMPACT, theme);
                 film::capture_queues(&dir.join(folder).join("queues"), WIDE, theme);
+                film::capture_settings(&dir.join(folder), theme);
                 film::capture_queues(&dir.join(folder).join("queues-compact"), COMPACT, theme);
             }
         }
@@ -316,6 +318,8 @@ fn open_window(
         .run(move |cx| {
             gpui_kit::init(cx);
             bind_keys(cx);
+            settings::init(settings::file().filter(|_| !options.verify), cx);
+            cx.set_menus(app::menus());
             if !typeface_is_installed(cx) {
                 eprintln!("fleet: IBM Plex Sans is not installed, so the system font is used");
             }

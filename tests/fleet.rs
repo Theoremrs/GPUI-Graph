@@ -32,6 +32,9 @@ mod pane;
 mod queues;
 #[path = "../src/replay.rs"]
 mod replay;
+#[allow(dead_code)]
+#[path = "../src/settings.rs"]
+mod settings;
 #[path = "../src/shelf.rs"]
 mod shelf;
 #[allow(dead_code)]
@@ -1319,3 +1322,5 @@ fn a_run_that_changes_machine_goes_to_stand_beside_it(cx: &mut TestAppContext) {
 
 #[path = "cases/build_queue.rs"]
 mod build_queue;
+#[path = "cases/canvas.rs"]
+mod canvas;

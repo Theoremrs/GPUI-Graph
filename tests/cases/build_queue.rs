@@ -51,7 +51,7 @@ fn card_of(machine: &str, id: &str) -> PlacementId {
 }
 
 impl Bench {
-    /// Choose Build Queue in the menu a secondary click on the machine opens.
+    /// Show or hide the build queue from the menu a secondary click on the machine opens.
     fn choose_build_queue(&self, machine: &str, cx: &mut TestAppContext) {
         self.with(cx, |app, window, cx| {
             let host = app.read(cx).host().read(cx);
@@ -60,8 +60,13 @@ impl Bench {
             window.right_click(frame, cx);
             window.render_frame(cx);
         });
-        self.with(cx, |_, window, cx| {
-            let item = window.find_by_label("Build Queue").bounds().center();
+        self.with(cx, |app, window, cx| {
+            let host = app.read(cx).host().read(cx);
+            let does = match host.open_queue(machine) {
+                Some(_) => "Hide Build Queue",
+                None => "Show Build Queue",
+            };
+            let item = window.find_by_label(does).bounds().center();
             window.pointer_move(item, None, cx);
             window.pointer_down(item, MouseButton::Left, cx);
             window.pointer_up(item, MouseButton::Left, cx);
@@ -69,7 +74,7 @@ impl Bench {
         self.rest(cx);
     }
 
-    fn toggle(&self, machine: &str, cx: &mut TestAppContext) {
+    pub(super) fn toggle(&self, machine: &str, cx: &mut TestAppContext) {
         self.with(cx, |app, _, cx| {
             let host = app.read(cx).host().clone();
             host.update(cx, |host, cx| host.toggle_queue(machine, cx));

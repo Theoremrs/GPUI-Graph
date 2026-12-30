@@ -7,7 +7,7 @@ use gpui_graph::{CanvasPoint, CanvasRect};
 
 /// The least the graph leaves between two cards.
 pub const GAP: f32 = 14.0;
-/// Cards keep this far from the top and left of the canvas.
+/// Nothing is put higher than this by itself, unless it belongs to a card that already is.
 const EDGE: f32 = 16.0;
 
 pub const BUILD_WIDTH: f32 = 148.0;
@@ -59,7 +59,7 @@ pub fn nearest_room(wanted: CanvasRect, taken: &[CanvasRect], column: f32) -> Ca
         let heights = std::iter::once(wanted.y)
             .chain(taken.iter().map(|card| card.bottom() + GAP))
             .chain(taken.iter().map(|card| card.y - GAP - wanted.height))
-            .filter(|y| *y >= EDGE);
+            .filter(|y| *y >= EDGE.min(wanted.y));
         for y in heights {
             let cost = aside + (y - wanted.y).abs();
             let space = CanvasRect::new(x, y, wanted.width, wanted.height);
@@ -74,16 +74,30 @@ pub fn nearest_room(wanted: CanvasRect, taken: &[CanvasRect], column: f32) -> Ca
     best.expect("some column is empty").1
 }
 
-/// The first free place at or below `wanted`, as the canvas draws a card dropped onto others.
-pub fn room_below(wanted: CanvasRect, taken: &[CanvasRect]) -> CanvasPoint {
-    let mut space = wanted;
-    while let Some(card) = taken
-        .iter()
-        .find(|card| touches(&grown(&space, GAP - 0.1), card))
-    {
-        space.y = card.bottom() + GAP;
+/// Where a card dropped at `dropped` stays: right there, unless it would cover another one. Then
+/// it moves aside, up or down by as little as it takes.
+pub fn beside_others(dropped: CanvasRect, taken: &[CanvasRect]) -> CanvasPoint {
+    let here = CanvasPoint::new(dropped.x, dropped.y);
+    if is_free(&dropped, taken) {
+        return here;
     }
-    CanvasPoint::new(space.x, space.y)
+    let (width, height) = (dropped.width, dropped.height);
+    taken
+        .iter()
+        .flat_map(|card| {
+            [
+                CanvasPoint::new(card.x - GAP - width, here.y),
+                CanvasPoint::new(card.right() + GAP, here.y),
+                CanvasPoint::new(here.x, card.y - GAP - height),
+                CanvasPoint::new(here.x, card.bottom() + GAP),
+            ]
+        })
+        .filter(|at| is_free(&CanvasRect::new(at.x, at.y, width, height), taken))
+        .min_by(|a, b| {
+            let far = |at: &CanvasPoint| (at.x - here.x).abs() + (at.y - here.y).abs();
+            far(a).total_cmp(&far(b))
+        })
+        .expect("beyond the last card there is room")
 }
 
 /// Where one machine's builds stand: in a row that starts next to the machine, on a rail that
@@ -174,8 +188,9 @@ impl Row {
                 card.bottom() + GAP + BUILD_HEIGHT + RAIL_DROP,
             ]);
         }
-        // Builds hang above their rail, so the top row still has to stay on the canvas.
-        rails.retain(|rail| *rail >= EDGE + BUILD_HEIGHT + RAIL_DROP);
+        // Builds hang above their rail.
+        let top = EDGE.min(machine.y) + BUILD_HEIGHT + RAIL_DROP;
+        rails.retain(|rail| *rail >= top);
         let bottom = taken.iter().map(CanvasRect::bottom).fold(port, f32::max);
         rails.push(bottom + GAP + BUILD_HEIGHT + RAIL_DROP);
         rails.sort_by(|a, b| (a - port).abs().total_cmp(&(b - port).abs()));
