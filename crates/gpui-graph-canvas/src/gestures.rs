@@ -183,7 +183,8 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         });
     }
 
-    /// A press on a node chooses it. With `drag` it also picks it up.
+    /// A press on a node chooses it, and the second of two opens it. With `drag` it also picks it up.
+    /// What prevents the default of a press, such as a button, keeps a double-click to itself.
     pub(crate) fn press_node(
         &mut self,
         event: &MouseDownEvent,
@@ -207,19 +208,21 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             self.selection.clear();
         }
         self.select(placement_id, cx);
+        let is_ours = !window.default_prevented();
         // A field inside the node that was pressed keeps the focus it took.
-        if drag || !window.default_prevented() {
+        if drag || is_ours {
             self.focus_placement(placement_id, window, cx);
             window.prevent_default();
         }
-        if !drag {
-            return;
-        }
-        if event.click_count == 2 {
+        if event.click_count == 2 && is_ours && !event.modifiers.modified() {
+            self.press = None;
             let host = self.host.clone();
             host.update(cx, |host, cx| {
                 host.activate_placement(placement_id, window, cx);
             });
+            return;
+        }
+        if !drag {
             return;
         }
         let at = self.local_viewport_point(event.position);

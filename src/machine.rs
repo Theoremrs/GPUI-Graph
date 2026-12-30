@@ -43,10 +43,11 @@ pub const fn size(kind: Kind) -> MeasuredNodeSize {
     }
 }
 
-/// The cover of the desktop rises above the case. Every other part stays within its outline.
+/// How far the cover of the desktop and the display of the laptop rise above the case.
 const fn headroom(kind: Kind) -> f32 {
     match kind {
         Kind::Desktop => 10.0,
+        Kind::Laptop => 4.0,
         _ => 0.0,
     }
 }
@@ -380,7 +381,7 @@ impl FleetHost {
         // Only a chosen machine is marked, so the keyboard can be found among lit up ones.
         let mark = args.is_selected.then_some(palette.active);
         // Beside a narrow machine nothing is there to point at.
-        let reach = (hardware::size(kind).width as f32).max(LEAST_WIDTH);
+        let reach = (width as f32).max(LEAST_WIDTH);
         let body = div()
             .id(SharedString::from(id))
             .aria_label(label)

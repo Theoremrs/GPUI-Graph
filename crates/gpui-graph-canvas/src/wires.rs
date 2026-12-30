@@ -276,7 +276,11 @@ impl RouteMemory {
     }
 }
 
-/// `route` as the camera shows it, from exactly `from` to exactly `to`.
+/// `route` as the camera shows it, between `from` and `to`.
+///
+/// Those are measured in whole pixels, while the route remembers its ends more exactly. The line at
+/// either end takes its height from the route, so that it stays level, and so that wires from one
+/// port lie on top of each other.
 fn on_screen(
     route: &WireRoute,
     scale: f32,
@@ -285,11 +289,22 @@ fn on_screen(
     to: WireEnd,
 ) -> WireRoute {
     let place = |p: CanvasPoint| CanvasPoint::new(p.x * scale + camera.0, p.y * scale + camera.1);
+    let mut on_screen = WireRoute {
+        start: from.point,
+        segments: Vec::with_capacity(route.segments.len()),
+    };
+    if let Some(WireSegment::Line(_)) = route.segments.first() {
+        on_screen.start.y = place(route.start).y;
+    }
     let last = route.segments.len().saturating_sub(1);
-    let segments = route.segments.iter().enumerate().map(|(ix, segment)| {
+    let mut before = route.start;
+    for (ix, segment) in route.segments.iter().enumerate() {
         let reach = |end: CanvasPoint| if ix == last { to.point } else { place(end) };
-        match *segment {
-            WireSegment::Line(end) => WireSegment::Line(reach(end)),
+        on_screen.segments.push(match *segment {
+            WireSegment::Line(_) if ix == last => {
+                WireSegment::Line(CanvasPoint::new(to.point.x, place(before).y))
+            }
+            WireSegment::Line(end) => WireSegment::Line(place(end)),
             WireSegment::Cubic {
                 first,
                 second,
@@ -299,29 +314,10 @@ fn on_screen(
                 second: place(second),
                 to: reach(end),
             },
-        }
-    });
-    levelled(WireRoute {
-        start: from.point,
-        segments: segments.collect(),
-    })
-}
-
-/// Ports are measured in whole pixels, so the lines that lead to them can come out a hair off.
-fn levelled(mut route: WireRoute) -> WireRoute {
-    const HAIR: f32 = 1.5;
-    if let Some(WireSegment::Line(next)) = route.segments.first()
-        && (next.y - route.start.y).abs() <= HAIR
-    {
-        route.start.y = next.y;
+        });
+        before = segment.end();
     }
-    if let [.., before, WireSegment::Line(last)] = &mut route.segments[..] {
-        let level = before.end().y;
-        if (last.y - level).abs() <= HAIR {
-            last.y = level;
-        }
-    }
-    route
+    on_screen
 }
 
 /// `route` with its start and its end moved sideways into its nodes, by level lines.
@@ -919,17 +915,26 @@ mod tests {
     }
 
     #[test]
-    fn a_hair_off_level_is_level() {
-        let nearly = levelled(line(&[(0.0, 50.0), (90.0, 51.0)]));
-        assert_eq!(nearly, line(&[(0.0, 51.0), (90.0, 51.0)]));
-        let elbow = [(0.0, 9.0), (40.0, 10.0), (40.0, 80.0), (90.0, 79.0)];
-        let elbow = levelled(line(&elbow));
-        assert_eq!(
-            elbow,
-            line(&[(0.0, 10.0), (40.0, 10.0), (40.0, 80.0), (90.0, 80.0)])
-        );
-        let slope = line(&[(0.0, 50.0), (90.0, 60.0)]);
-        assert_eq!(levelled(slope.clone()), slope);
+    fn wires_from_one_port_leave_it_on_one_level_line() {
+        let end = |x: f32, y: f32, side| WireEnd {
+            point: CanvasPoint::new(x, y),
+            side,
+        };
+        let straight = line(&[(10.0, 20.0), (90.0, 21.4)]);
+        let elbow = line(&[(10.0, 20.0), (50.0, 20.0), (50.0, 60.0), (90.0, 60.0)]);
+        for scale in [0.1, 1.0, 2.25] {
+            // Measuring rounds, here by most of a pixel.
+            let from = end(10.0 * scale, 20.0 * scale + 0.8, PortSide::Right);
+            let show = |route: &WireRoute, y: f32| {
+                let to = end(90.0 * scale, y * scale - 0.7, PortSide::Left);
+                on_screen(route, scale, (0.0, 0.0), from, to)
+            };
+            let (straight, elbow) = (show(&straight, 21.4), show(&elbow, 60.0));
+            assert_eq!(straight.start, elbow.start);
+            assert_eq!(straight.end().y, straight.start.y);
+            assert_eq!(elbow.segments[0].end().y, elbow.start.y);
+            assert_eq!(elbow.end(), CanvasPoint::new(90.0 * scale, 60.0 * scale));
+        }
     }
 
     #[test]

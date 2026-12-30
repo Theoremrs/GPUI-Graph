@@ -38,7 +38,7 @@ impl Bench {
         self.rest(cx);
     }
 
-    fn click(&self, at: Point<Pixels>, count: usize, cx: &mut TestAppContext) {
+    fn press_down(&self, at: Point<Pixels>, count: usize, cx: &mut TestAppContext) {
         self.with(cx, |_, window, cx| {
             window.pointer_move(at, None, cx);
             window.dispatch_event(
@@ -49,6 +49,12 @@ impl Bench {
                 }),
                 cx,
             );
+        });
+    }
+
+    fn click(&self, at: Point<Pixels>, count: usize, cx: &mut TestAppContext) {
+        self.press_down(at, count, cx);
+        self.with(cx, |_, window, cx| {
             window.pointer_up(at, MouseButton::Left, cx);
         });
         self.rest(cx);
@@ -152,8 +158,8 @@ fn a_device_that_shrinks_makes_room_for_one_that_grows(cx: &mut TestAppContext) 
     let bench = Bench::open(WIDE, cx);
     bench.choose(Subject::Run("link-check".into()), cx);
     let port = port_height(&bench, MINI, cx);
-    let smaller = Kind::Desktop;
-    let kinds = [(LAPTOP, smaller), (MINI, Kind::Runner), (BUILD, smaller)];
+    let smaller = Kind::Runner;
+    let kinds = [(LAPTOP, smaller), (MINI, Kind::Laptop), (BUILD, smaller)];
     swap(&bench, &kinds, cx);
     let now = port_height(&bench, MINI, cx);
     assert!((now - port).abs() < 1.0, "{port} to {now}");
@@ -229,13 +235,26 @@ fn all_that_is_drawn_of_a_machine_can_be_used(cx: &mut TestAppContext) {
     bench.click(end, 1, cx);
     assert_eq!(bench.chosen(cx), [machine_of(BUILD)]);
     bench.press("escape", cx);
-    // The cover of the desktop, once it is up.
-    let mini = bounds(MINI, cx);
-    bench.point_at(mini.center(), cx);
-    bench.rest(cx);
-    bench.point_at(point(mini.center().x, mini.top() + px(2.0)), cx);
-    bench.rest(cx);
-    assert_eq!(bench.lift(MINI, cx), 1.0);
+    // The ends of the moving parts once they are out: from the middle of the case, in canvas units.
+    let zoom = bench.camera(cx).zoom;
+    for (id, across, down) in [
+        (MINI, 0.0, -49.0),
+        (LAPTOP, 0.0, -68.0),
+        (LAPTOP, 77.0, -30.0),
+        (RIG, -72.0, 30.0),
+    ] {
+        let (card, port) = (bounds(id, cx), port_height(&bench, id, cx));
+        let top = bench.with(cx, |app, _, cx| {
+            let canvas = app.read(cx).canvas().read(cx);
+            canvas.viewport_bounds().unwrap().origin.y
+        });
+        let middle = point(card.center().x, top + px(port));
+        bench.point_at(middle, cx);
+        bench.rest(cx);
+        bench.point_at(middle + point(px(across * zoom), px(down * zoom)), cx);
+        bench.rest(cx);
+        assert_eq!(bench.lift(id, cx), 1.0, "{id} at {across}, {down}");
+    }
 }
 
 #[gpui_kit::test]
@@ -246,6 +265,31 @@ fn a_double_click_opens_a_machine(cx: &mut TestAppContext) {
     assert_eq!(bench.view(cx), View::Fleet);
     bench.click(at, 2, cx);
     assert_eq!(bench.view(cx), View::Machine(MINI.into()));
+}
+
+#[gpui_kit::test]
+fn two_quick_clicks_inside_a_card_are_two_clicks_there(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let middle = |id: &'static str, cx: &mut TestAppContext| {
+        bench.with(cx, |_, window, _| window.find(id).bounds().center())
+    };
+    let previewed = |cx: &mut TestAppContext| {
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().read(cx);
+            host.preview().map(|preview| preview.job.id.clone())
+        })
+    };
+    let button = middle("fleet-preview", cx);
+    bench.click(button, 1, cx);
+    assert!(previewed(cx).is_some());
+    bench.click(button, 2, cx);
+    assert_eq!(previewed(cx), None, "on and off again");
+
+    let job = middle("fleet-job-docs", cx);
+    bench.click(job, 1, cx);
+    assert_eq!(previewed(cx).as_deref(), Some("docs"));
+    bench.press_down(job, 2, cx);
+    assert_eq!(previewed(cx).as_deref(), Some("docs"));
 }
 
 #[gpui_kit::test]

@@ -14,11 +14,11 @@ use gpui_graph::{
     PortKey, PortRef, PortSpec, RelationshipKind, StepId, TypedValue, ValueType,
 };
 use gpui_graph_canvas::{ActiveWorkSummary, GraphCanvasHost, GraphCanvasView, ResolvedWire};
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, TestAppContext, Window, WindowBounds,
-    WindowOptions, div, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, ParentElement as _, PlatformInput, Render, SharedString,
+    Styled as _, TestAppContext, Window, WindowBounds, WindowOptions, div, point, px, size,
 };
 
 struct Compare;
@@ -63,6 +63,7 @@ struct SmallHost {
     owner: GraphOwner,
     canvas_id: CanvasId,
     work: Vec<ActiveWorkSummary>,
+    opened: Vec<PlacementId>,
 }
 
 impl SmallHost {
@@ -75,6 +76,7 @@ impl SmallHost {
             owner,
             canvas_id,
             work: Vec::new(),
+            opened: Vec::new(),
         }
     }
 
@@ -140,6 +142,10 @@ impl GraphCanvasHost for SmallHost {
             .move_placement(canvas_id, placement_id, position)
             .unwrap();
         cx.notify();
+    }
+
+    fn activate_placement(&mut self, id: &PlacementId, _: &mut Window, _: &mut Context<Self>) {
+        self.opened.push(id.clone());
     }
 
     fn active_work_summaries(&self, _: &App) -> Vec<ActiveWorkSummary> {
@@ -520,4 +526,38 @@ fn removing_an_endpoint_leaves_a_labelled_stub_on_the_port_that_remains(cx: &mut
             "the stub sits beside its port: {label:?} vs {row:?}"
         );
     });
+}
+
+#[gpui_kit::test]
+fn a_double_click_anywhere_on_a_node_opens_it_once(cx: &mut TestAppContext) {
+    let mut host = SmallHost::new();
+    let (_, node) = host.step(200.0, 120.0);
+    let (window, canvas) = open(host, cx);
+    let mut click = |count: usize, modifiers: Modifiers| {
+        act(window, cx, |window, cx| {
+            let view = canvas.read(cx);
+            let (rect, origin) = (
+                view.node_bounds()[&node],
+                view.viewport_bounds().unwrap().origin,
+            );
+            // Below the grip that nodes are dragged by here.
+            let position = origin + point(px(rect.center().x), px(rect.bottom() - 6.0));
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position,
+                    modifiers,
+                    click_count: count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.pointer_up(position, MouseButton::Left, cx);
+        });
+        act(window, cx, |_, cx| {
+            canvas.read(cx).host().read(cx).opened.len()
+        })
+    };
+    assert_eq!(click(1, Modifiers::default()), 0);
+    assert_eq!(click(2, Modifiers::alt()), 0);
+    assert_eq!(click(2, Modifiers::default()), 1);
 }

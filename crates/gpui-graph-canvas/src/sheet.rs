@@ -12,8 +12,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px, rems,
+    MouseButton, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, rems,
 };
 
 use crate::ports::NodeHandle;
@@ -592,7 +592,10 @@ impl RenderOnce for SheetGroup {
             .text_color(palette.ink_muted)
             .hover(|heading| heading.text_color(palette.ink))
             .when_some(self.on_toggle, |heading, toggle| {
-                heading.on_click(move |_, window, cx| toggle(window, cx))
+                heading
+                    // Two quick clicks are for the group, not for the node it is in.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(move |_, window, cx| toggle(window, cx))
             })
             .child(
                 Icon::new(if open {
