@@ -234,6 +234,8 @@ fn all_that_is_drawn_of_a_machine_can_be_used(cx: &mut TestAppContext) {
     let end = point(note.right() - px(2.0), note.center().y);
     bench.click(end, 1, cx);
     assert_eq!(bench.chosen(cx), [machine_of(BUILD)]);
+    // The preview lifts the machine that fits best, whoever points where.
+    bench.press("cmd-p", cx);
     bench.press("escape", cx);
     // The ends of the moving parts once they are out: from the middle of the case, in canvas units.
     let zoom = bench.camera(cx).zoom;
@@ -244,16 +246,15 @@ fn all_that_is_drawn_of_a_machine_can_be_used(cx: &mut TestAppContext) {
         (RIG, -72.0, 30.0),
     ] {
         let (card, port) = (bounds(id, cx), port_height(&bench, id, cx));
-        let top = bench.with(cx, |app, _, cx| {
-            let canvas = app.read(cx).canvas().read(cx);
-            canvas.viewport_bounds().unwrap().origin.y
-        });
-        let middle = point(card.center().x, top + px(port));
+        let middle = point(card.center().x, px(port));
+        assert_eq!(bench.lift(id, cx), 0.0, "{id} is at rest");
         bench.point_at(middle, cx);
         bench.rest(cx);
         bench.point_at(middle + point(px(across * zoom), px(down * zoom)), cx);
         bench.rest(cx);
         assert_eq!(bench.lift(id, cx), 1.0, "{id} at {across}, {down}");
+        bench.point_at(point(px(20.0), px(800.0)), cx);
+        bench.rest(cx);
     }
 }
 

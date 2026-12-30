@@ -535,13 +535,9 @@ fn a_double_click_anywhere_on_a_node_opens_it_once(cx: &mut TestAppContext) {
     let (window, canvas) = open(host, cx);
     let mut click = |count: usize, modifiers: Modifiers| {
         act(window, cx, |window, cx| {
-            let view = canvas.read(cx);
-            let (rect, origin) = (
-                view.node_bounds()[&node],
-                view.viewport_bounds().unwrap().origin,
-            );
+            let rect = canvas.read(cx).node_bounds()[&node];
             // Below the grip that nodes are dragged by here.
-            let position = origin + point(px(rect.center().x), px(rect.bottom() - 6.0));
+            let position = point(px(rect.center().x), px(rect.bottom() - 6.0));
             window.dispatch_event(
                 PlatformInput::MouseDown(MouseDownEvent {
                     position,

@@ -11,7 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
@@ -383,8 +383,6 @@ impl FleetHost {
                     .role(gpui_kit::Role::Button)
                     .aria_label(format!("Preview capacity for {}", job.title))
                     .tab_index(0)
-                    // Two quick clicks are for the job, not for the card it is on.
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |host, _, _, cx| host.select_job(&id, cx)))
                     .when(selected && previewing, |row| {
                         row.bg(palette.active.opacity(0.1))
