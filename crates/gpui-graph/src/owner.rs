@@ -828,7 +828,7 @@ impl GraphOwner {
         Ok(record)
     }
 
-    /// Phase 2 of execution: invoke the registered [`OperationExecutor`] against the exact
+    /// Phase 2 of execution: invoke the registered [`OperationExecutor`](crate::registry::OperationExecutor) against the exact
     /// `admitted_inputs` captured when `run_id` was admitted, and persist the canonical [`ResultRecord`].
     ///
     /// Idempotent state-transition guard:

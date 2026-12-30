@@ -1,6 +1,6 @@
 //! Wire geometry, painting, and labels for one canvas frame.
 //!
-//! [`WireLabelLayer`] is the last child of the viewport: its prepaint runs after every node has
+//! `WireLabelLayer` is the last child of the viewport: its prepaint runs after every node has
 //! recorded its ports, so it routes all wires from final geometry and places their labels. The
 //! painting layer sits below the nodes and draws the routes that prepaint produced.
 
