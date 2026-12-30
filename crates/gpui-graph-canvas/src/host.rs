@@ -170,6 +170,16 @@ pub trait GraphCanvasHost: Sized + 'static {
         None
     }
 
+    /// The menu a secondary click opens beside the nodes, on the plane.
+    fn plane_menu(&self, _cx: &App) -> Option<NodeMenu> {
+        None
+    }
+
+    /// Whether a node can be moved by hand. Dragging one that cannot pans the canvas.
+    fn is_draggable(&self, _placement_id: &PlacementId, _cx: &App) -> bool {
+        true
+    }
+
     /// Whether the workspace is currently collapsed into compact/minimap overview mode.
     fn is_minimap_collapsed(&self, _cx: &App) -> bool {
         false

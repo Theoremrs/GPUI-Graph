@@ -124,6 +124,7 @@ pub struct NodeSheet {
     label: SharedString,
     tone: NodeTone,
     outline: Option<Hsla>,
+    glow: Option<Hsla>,
     selected: bool,
     radius_rems: f32,
     children: Vec<AnyElement>,
@@ -136,6 +137,7 @@ impl NodeSheet {
             label: accessible_label.into(),
             tone: NodeTone::Neutral,
             outline: None,
+            glow: None,
             selected: false,
             radius_rems: SHEET_RADIUS_REMS,
             children: Vec::new(),
@@ -151,6 +153,12 @@ impl NodeSheet {
     /// Outline colour for a state the host defines itself. It stays when the node is selected.
     pub fn outline(mut self, color: Hsla) -> Self {
         self.outline = Some(color);
+        self
+    }
+
+    /// Light the sheet up, to draw attention to the group it belongs to.
+    pub fn glow(mut self, color: Option<Hsla>) -> Self {
+        self.glow = color;
         self
     }
 
@@ -180,7 +188,21 @@ impl RenderOnce for NodeSheet {
             NodeTone::Stale => palette.stale,
             NodeTone::Active | NodeTone::Neutral | NodeTone::Unavailable => palette.hairline,
         });
-        let mut shadows = Vec::with_capacity(3);
+        let outline = match self.glow {
+            Some(glow) if self.outline.is_none() && self.selected => glow,
+            Some(glow) if self.outline.is_none() => glow.opacity(0.75),
+            _ => outline,
+        };
+        let mut shadows = Vec::with_capacity(4);
+        if let Some(glow) = self.glow {
+            shadows.push(BoxShadow {
+                color: glow.opacity(0.38),
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(10.0),
+                spread_radius: px(1.0),
+                inset: false,
+            });
+        }
         if self.selected {
             shadows.push(BoxShadow {
                 color: outline.opacity(0.22),

@@ -574,6 +574,8 @@ pub struct ResolvedCanvasLayout {
     pub safe_bottom_clearance_px: f32,
     pub minimap_nodes: Vec<MinimapNodeProjection>,
     pub minimap_viewport_rect: CanvasRect,
+    /// From the canvas to the minimap.
+    pub minimap_transform: ViewportTransform,
     pub explanation: ResolutionExplanation,
 }
 
@@ -715,7 +717,7 @@ impl CanvasLayoutResolver {
         let row_gap_px = row_gap_raw.max(12.0);
 
         let mut traces = Vec::new();
-        let mut min_origin = (0.0_f32, 0.0_f32);
+        let mut min_origin = (f32::NEG_INFINITY, f32::NEG_INFINITY);
         let mut non_overlap_gap: Option<f32> = None;
         let mut safe_bottom_clearance_px = metrics.bottom_overlay_height;
 
@@ -901,6 +903,11 @@ impl CanvasLayoutResolver {
             safe_bottom_clearance_px,
             minimap_nodes,
             minimap_viewport_rect,
+            minimap_transform: ViewportTransform {
+                pan_x: shift_x,
+                pan_y: shift_y,
+                zoom: scale,
+            },
             explanation,
         }
     }

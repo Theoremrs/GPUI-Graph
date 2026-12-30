@@ -143,7 +143,7 @@ impl NodeHandle {
 
     /// Wrap a node's header so dragging it moves the node.
     ///
-    /// Has no effect on a canvas that draws its own grip above every node.
+    /// Has an effect only with [`crate::DragBy::Header`].
     pub fn drag_area(&self, header: impl IntoElement) -> AnyElement {
         if !self.header_drag {
             return header.into_any_element();

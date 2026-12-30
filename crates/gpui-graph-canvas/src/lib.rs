@@ -2,7 +2,7 @@
 //!
 //! Pairs with [`gpui_graph`] to provide:
 //! - [`GraphCanvasView`]: interactive canvas with one camera transform for nodes, wires, grid, and
-//!   input; pointer and keyboard node movement; and a corner minimap (`#gwb-corner-minimap`).
+//!   input; React Flow's [`gestures`]; and a corner minimap (`#gwb-corner-minimap`).
 //! - [`GraphCanvasHost`]: adapter for the application that owns the graph.
 //! - [`NodePresenterRegistry`] & [`EdgePresenterRegistry`]: consumer-supplied node and edge
 //!   presentation.
@@ -10,6 +10,7 @@
 //!   ([`NodeSheet`], [`SheetRow`], [`SheetGroup`]) that place sockets on a node's outline.
 
 pub mod canvas_view;
+pub mod gestures;
 pub mod host;
 mod minimap;
 pub mod ports;
@@ -19,6 +20,7 @@ pub mod sheet;
 pub mod wires;
 
 pub use canvas_view::{CanvasChrome, GraphCanvasView, MinimapPresence, MinimapStyle};
+pub use gestures::{DragBy, ScrollGesture};
 pub use host::{
     ActiveWorkSummary, CanvasCaption, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs, NodeMenu,
 };
