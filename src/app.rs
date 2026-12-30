@@ -44,6 +44,7 @@ actions!(
         NextAttention,
         ShowHistory,
         ShowMachines,
+        ToggleBuildQueue,
         ZoomIn,
         ZoomOut,
         FitFleet,
@@ -56,6 +57,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", StepBack, None),
         KeyBinding::new("cmd-p", PreviewPlacement, None),
         KeyBinding::new("ctrl-p", PreviewPlacement, None),
+        // A menu shows the last one.
+        KeyBinding::new("ctrl-b", ToggleBuildQueue, None),
+        KeyBinding::new("cmd-b", ToggleBuildQueue, None),
         KeyBinding::new("cmd-1", ShowMachines, None),
         KeyBinding::new("cmd-2", ShowHistory, None),
         KeyBinding::new("cmd-j", NextAttention, None),
@@ -137,6 +141,10 @@ pub struct FleetApp {
     home: Option<Home>,
     other_camera: Option<Home>,
     glide: Option<Glide>,
+    /// The open build queues this camera has followed.
+    queues: Vec<String>,
+    /// Where the camera was before the first queue was opened, and where that brought it.
+    before_queues: Option<(Home, ViewportTransform)>,
     last_tick: Option<Instant>,
     /// Off while a recorder or test steps the camera itself.
     pub real_time: bool,
@@ -181,6 +189,8 @@ impl FleetApp {
             home: None,
             other_camera: None,
             glide: None,
+            queues: Vec::new(),
+            before_queues: None,
             last_tick: None,
             real_time: true,
             _focus: focus,
@@ -195,8 +205,9 @@ impl FleetApp {
         &self.canvas
     }
 
-    pub const fn is_gliding(&self) -> bool {
-        self.glide.is_some()
+    /// Whether the camera or a build is still on its way.
+    pub fn is_gliding(&self, cx: &App) -> bool {
+        self.glide.is_some() || self.host.read(cx).is_moving()
     }
 
     fn pane_width(window: &Window) -> f32 {
@@ -285,6 +296,79 @@ impl FleetApp {
         window.focus(&self.pane_focus, cx);
     }
 
+    /// Bring a queue that was just opened into view, and go back once the last one is closed, unless
+    /// someone has moved the camera since.
+    fn follow_queues(&mut self, cx: &mut Context<Self>) {
+        let open = self.host.read(cx).open_queues();
+        if open == self.queues || self.shown != View::Fleet {
+            return;
+        }
+        let was = std::mem::replace(&mut self.queues, open);
+        let at = self
+            .glide
+            .as_ref()
+            .map_or(self.canvas.read(cx).transform(), |glide| glide.to);
+        if self.queues.is_empty() {
+            if let Some((home, _)) = self.before_queues.take().filter(|(_, left)| *left == at) {
+                self.glide_to(home.transform, home.framed_in, cx);
+            }
+            return;
+        }
+        let home = match self.before_queues.take() {
+            // Someone moved the camera in the meantime, so that is where they want to be.
+            Some((_, left)) if left != at => self.camera(cx),
+            Some((home, _)) => home,
+            None => self.camera(cx),
+        };
+        let to = if self.queues.len() > was.len() {
+            self.queue_framing(at, cx)
+        } else {
+            None
+        };
+        self.before_queues = Some((home, to.unwrap_or(at)));
+        if let Some(to) = to {
+            self.glide_to(to, None, cx);
+        }
+    }
+
+    /// The nearest camera that shows the open machines with their first builds. `None` when `at`
+    /// already does.
+    fn queue_framing(&self, at: ViewportTransform, cx: &App) -> Option<ViewportTransform> {
+        /// Below this, cards are reduced to their summaries.
+        const READABLE: f32 = 0.88;
+        let view = self.canvas.read(cx).viewport_bounds()?;
+        let (width, height) = (f32::from(view.size.width), f32::from(view.size.height));
+        let room = |length: f32| length - FRAME.padding_px * 2.0;
+        let host = self.host.read(cx);
+        // As many builds as can be read at once, and never fewer than two.
+        let span = (2..=6)
+            .rev()
+            .filter_map(|most| host.queues_span(most))
+            .find(|span| room(width) / span.width >= READABLE)
+            .or_else(|| host.queues_span(2))?;
+        let zoom = at
+            .zoom
+            .min(room(width) / span.width)
+            .min(room(height) / span.height)
+            .max(gpui_graph::MIN_ZOOM);
+        // Zoom about the middle of the view, then pan no further than it takes.
+        let about = |pan: f32, middle: f32| middle - (middle - pan) * zoom / at.zoom;
+        let settle = |pan: f32, start: f32, length: f32, view: f32| {
+            let start_shows = FRAME.padding_px - start * zoom;
+            let end_shows = view - FRAME.padding_px - (start + length) * zoom;
+            pan.min(end_shows).max(start_shows)
+        };
+        let to = ViewportTransform::new(
+            settle(about(at.pan_x, width * 0.5), span.x, span.width, width),
+            settle(about(at.pan_y, height * 0.5), span.y, span.height, height),
+            zoom,
+        );
+        let still = (to.pan_x - at.pan_x).abs() < 0.5
+            && (to.pan_y - at.pan_y).abs() < 0.5
+            && (to.zoom - at.zoom).abs() < 1e-3;
+        (!still).then_some(to)
+    }
+
     /// The camera that shows the open machine and its runs in the space beside the pane.
     fn machine_framing(&self, window: &Window, cx: &App) -> Option<ViewportTransform> {
         let host = self.host.read(cx);
@@ -342,6 +426,12 @@ impl FleetApp {
 
     /// Move a gliding camera on by `seconds`.
     pub fn advance_camera(&mut self, seconds: f32, cx: &mut Context<Self>) {
+        let step = if cx.reduce_motion() {
+            f32::MAX
+        } else {
+            seconds
+        };
+        self.host.update(cx, |host, cx| host.advance(step, cx));
         let Some(glide) = &mut self.glide else {
             return;
         };
@@ -360,7 +450,8 @@ impl FleetApp {
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.glide.is_none() || !self.real_time {
+        if !self.is_gliding(cx) || !self.real_time {
+            self.last_tick = None;
             return;
         }
         let now = Instant::now();
@@ -497,6 +588,7 @@ impl Render for FleetApp {
             });
         }
         self.follow_view(window, cx);
+        self.follow_queues(cx);
         self.tick(window, cx);
         let pane = self.host.update(cx, |host, cx| host.pane(cx));
         let toolbar = self.toolbar(cx);
@@ -523,6 +615,13 @@ impl Render for FleetApp {
             .on_action(cx.listener(|app, _: &PreviewPlacement, window, cx| {
                 app.project(false, window, cx);
                 app.host.update(cx, |host, cx| host.toggle_preview(cx));
+            }))
+            .on_action(cx.listener(|app, _: &ToggleBuildQueue, _, cx| {
+                app.host.update(cx, |host, cx| {
+                    if let Some(machine) = host.machine_in_hand() {
+                        host.toggle_queue(&machine, cx);
+                    }
+                });
             }))
             .on_action(cx.listener(|app, _: &NextAttention, _, cx| app.next_attention(cx)))
             .on_action(cx.listener(|app, _: &ZoomIn, _, cx| {

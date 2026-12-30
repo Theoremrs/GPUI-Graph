@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::collect::{Agent, Host, Report};
+use crate::builds::{Build, BuildQueue, from_board};
+use crate::collect::{Agent, Host, Queued, Report};
 use crate::delta::{Saved, matched_thread};
 use crate::telemetry::{
     FRESH_FOR_S, Fleet, Job, Kind, Link, Machine, Memory, Origin, Reading, Run, RunState,
@@ -39,6 +40,27 @@ struct LiveMachine {
     samples: Vec<Sample>,
     /// Why the last attempt to read it failed.
     trouble: Option<String>,
+    builds: LiveQueue,
+}
+
+/// The last queue a machine reported. It stays when a later answer has none, and ages.
+#[derive(Clone, Default)]
+struct LiveQueue {
+    last: Option<(u64, Vec<Build>)>,
+    /// The newest answer said nothing about the queue.
+    missed: bool,
+}
+
+impl LiveQueue {
+    fn at(&self, now: u64) -> BuildQueue {
+        match &self.last {
+            None => BuildQueue::Unavailable,
+            Some((at, builds)) => BuildQueue::Known {
+                builds: builds.clone(),
+                current: !self.missed && age(*at, now) <= FRESH_FOR_S,
+            },
+        }
+    }
 }
 
 struct LiveRun {
@@ -121,6 +143,7 @@ impl Snapshot {
                 total: 0.0,
                 samples: Vec::new(),
                 trouble: Some("Connecting".into()),
+                builds: LiveQueue::default(),
             })
             .collect();
         Self {
@@ -155,10 +178,32 @@ impl Snapshot {
         machine
             .samples
             .retain(|sample| sample.at + STEP_S * STEPS >= at);
+        match report.builds {
+            Queued::Builds(builds) => {
+                machine.builds = LiveQueue {
+                    last: Some((at, builds)),
+                    missed: false,
+                };
+            }
+            Queued::Unknown => machine.builds.missed = true,
+        }
         let id = &machine.id;
         self.runs.retain(|live| &live.run.machine != id);
         self.runs
             .extend(report.agents.iter().map(|agent| run_of(agent, id, at)));
+    }
+
+    /// Keep the last known queue of a machine whose newer snapshot has none.
+    pub fn remember_queues(&mut self, before: &Self) {
+        for machine in &mut self.machines {
+            let old = before.machines.iter().find(|old| old.id == machine.id);
+            if let Some(old) = old.filter(|_| machine.builds.last.is_none()) {
+                machine.builds = LiveQueue {
+                    missed: true,
+                    ..old.builds.clone()
+                };
+            }
+        }
     }
 
     /// The fleet as known at `now`, in seconds since 1970.
@@ -203,7 +248,12 @@ impl Snapshot {
                     run
                 })
                 .collect(),
-            // Nothing reports a queue, so this one is an example and is labelled as one.
+            builds: self
+                .machines
+                .iter()
+                .map(|machine| (machine.id.clone(), machine.builds.at(now)))
+                .collect(),
+            // Nothing reports jobs without a machine, so this one is an example and is labelled as one.
             queue: vec![Job {
                 id: "example".into(),
                 title: "Release build".into(),
@@ -377,7 +427,18 @@ fn parse_machine(value: &Value) -> Result<LiveMachine, String> {
         total: number(value, "memory_total_gb").ok_or("`memory_total_gb` is missing")?,
         samples,
         trouble: None,
+        builds: queue_in(&value["builds"]),
     })
+}
+
+/// A scheduler's status board as it printed it. The time it gives is when it was read; without one
+/// there is no telling whether it still holds.
+fn queue_in(board: &Value) -> LiveQueue {
+    let read_at = board["read_at_ms"].as_u64().map(|ms| ms / 1000);
+    LiveQueue {
+        last: from_board(board).map(|builds| (read_at.unwrap_or(0), builds)),
+        missed: read_at.is_none(),
+    }
 }
 
 fn parse_run(value: &Value) -> Result<LiveRun, String> {

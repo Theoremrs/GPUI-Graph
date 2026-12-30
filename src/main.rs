@@ -3,6 +3,7 @@
 //! See the repository README for live data, verification, and recording.
 
 mod app;
+mod builds;
 mod cards;
 mod collect;
 mod delta;
@@ -13,6 +14,8 @@ mod host;
 mod live;
 mod look;
 mod pane;
+mod queues;
+mod replay;
 mod shelf;
 mod story;
 mod telemetry;
@@ -35,6 +38,7 @@ use gpui_kit::{
 use live::Snapshot;
 use look::{ThinIcons, set_theme, typeface_is_installed};
 use story::{Journey, script};
+use telemetry::Fleet;
 
 const USAGE: &str = "\
 Usage: fleet [options]
@@ -43,6 +47,7 @@ Usage: fleet [options]
   --connect <machines.json> read these machines over SSH, with nothing installed on them
   --discover               print a machines file for this Tailscale network, then exit
   --live <file.json>       show real readings from a file and follow it as it changes
+  --replay <file.json>     play recorded snapshots in a loop, such as a changing build queue
   --delta-status <file>    match saved Delta thread status metadata with --live runs
   --verify                 play and check the walkthrough in a real window, then exit
   --stills <dir>           write window-only stills at both sizes, light and dark; with
@@ -54,6 +59,7 @@ struct Options {
     compact: bool,
     theme: Option<ThemeMode>,
     live: Option<PathBuf>,
+    replay: Option<PathBuf>,
     delta_status: Option<PathBuf>,
     connect: Option<PathBuf>,
     discover: bool,
@@ -78,6 +84,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "--delta-status" => options.delta_status = Some(value()?.into()),
             "--live" => options.live = Some(value()?.into()),
+            "--replay" => options.replay = Some(value()?.into()),
             "--connect" => options.connect = Some(value()?.into()),
             "--discover" => options.discover = true,
             "--verify" => options.verify = true,
@@ -90,12 +97,15 @@ fn parse_options() -> Result<Options, String> {
             other => return Err(format!("unknown option `{other}`\n{USAGE}")),
         }
     }
-    let real = usize::from(options.live.is_some()) + usize::from(options.connect.is_some());
+    let real = [&options.live, &options.connect, &options.replay]
+        .into_iter()
+        .flatten()
+        .count();
     if options.delta_status.is_some() && (options.live.is_none() || options.discover) {
         return Err("--delta-status requires --live".into());
     }
     if real > 1 {
-        return Err("choose either --live or --connect".into());
+        return Err("choose one of --live, --connect and --replay".into());
     }
     if real > 0 && (options.verify || options.record.is_some()) {
         return Err("the walkthrough only knows the synthetic fleet".into());
@@ -120,6 +130,12 @@ fn main() {
         .connect
         .as_deref()
         .map(|path| collect::read_hosts(path).unwrap_or_else(|error| cannot_use(path, &error)));
+    let frames = options.replay.as_deref().map(|path| {
+        std::fs::read_to_string(path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| replay::parse(&text))
+            .unwrap_or_else(|error| cannot_use(path, &error))
+    });
     let live = match (&options.live, &hosts) {
         (Some(path), _) => Some(
             read_live(path, options.delta_status.as_deref())
@@ -137,6 +153,8 @@ fn main() {
             if options.theme.is_none_or(|only| only == theme) {
                 film::capture_stills(&dir.join(folder), WIDE, theme);
                 film::capture_stills(&dir.join(folder).join("compact"), COMPACT, theme);
+                film::capture_queues(&dir.join(folder).join("queues"), WIDE, theme);
+                film::capture_queues(&dir.join(folder).join("queues-compact"), COMPACT, theme);
             }
         }
     }
@@ -144,7 +162,7 @@ fn main() {
         film::record(file, options.theme.unwrap_or(ThemeMode::Dark));
     }
     if options.stills.is_none() && options.record.is_none() {
-        open_window(options, live, hosts);
+        open_window(options, live, hosts, frames);
     }
 }
 
@@ -256,7 +274,8 @@ fn follow(
             let read = cx
                 .background_spawn(async move { read_live(&source, status.as_deref()) })
                 .await;
-            if let Ok(snapshot) = read {
+            if let Ok(mut snapshot) = read {
+                snapshot.remember_queues(&last);
                 last = snapshot;
             } else {
                 last.clear_links();
@@ -270,7 +289,27 @@ fn follow(
     .detach();
 }
 
-fn open_window(options: Options, live: Option<Snapshot>, hosts: Option<Vec<Host>>) {
+/// Show one recorded snapshot after another, and start again after the last.
+fn play(frames: Vec<Fleet>, app: &Entity<FleetApp>, cx: &mut App) {
+    let host = app.read(cx).host().downgrade();
+    cx.spawn(async move |cx| {
+        for fleet in frames.iter().cycle().skip(1) {
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            let fleet = fleet.clone();
+            if host.update(cx, |host, cx| host.refresh(fleet, cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn open_window(
+    options: Options,
+    live: Option<Snapshot>,
+    hosts: Option<Vec<Host>>,
+    frames: Option<Vec<Fleet>>,
+) {
     let (width, height) = if options.compact { COMPACT } else { WIDE };
     gpui_kit::application()
         .with_assets(ThinIcons)
@@ -292,9 +331,11 @@ fn open_window(options: Options, live: Option<Snapshot>, hosts: Option<Vec<Host>
                 ..TitleBar::window_options()
             };
             let theme = options.theme;
-            let fleet = live
-                .as_ref()
-                .map_or_else(fixture::fleet, |snapshot| snapshot.fleet(now()));
+            let fleet = match (&live, &frames) {
+                (Some(snapshot), _) => snapshot.fleet(now()),
+                (_, Some(frames)) => frames[0].clone(),
+                _ => fixture::fleet(),
+            };
             let opening = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 let mode = theme.unwrap_or_else(|| mode_of(window.appearance()));
                 set_theme(mode, Some(window), cx);
@@ -317,6 +358,9 @@ fn open_window(options: Options, live: Option<Snapshot>, hosts: Option<Vec<Host>
                         }
                         (_, Some(hosts), Some(snapshot)) => watch(hosts, snapshot, &app, cx),
                         _ => {}
+                    }
+                    if let Some(frames) = frames {
+                        play(frames, &app, cx);
                     }
                     if options.verify {
                         verify(window, app, cx);
@@ -341,7 +385,7 @@ fn verify(window: AnyWindowHandle, app: Entity<FleetApp>, cx: &mut App) {
                 cx.background_executor().timer(pause).await;
             }
             let mut waited = 0;
-            while cx.update(|cx| app.read(cx).is_gliding()) {
+            while cx.update(|cx| app.read(cx).is_gliding(cx)) {
                 waited += 1;
                 assert!(waited < 80, "the camera arrives by itself");
                 if waited > 30 {

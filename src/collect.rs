@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::builds::{Build, from_board};
 use crate::telemetry::Kind;
 
 const PROBE: &str = include_str!("probe.sh");
@@ -38,6 +39,16 @@ pub struct Report {
     pub free: Option<f32>,
     pub disk: Option<f32>,
     pub agents: Vec<Agent>,
+    pub builds: Queued,
+}
+
+/// What a machine said about its build queue, apart from everything else it reported.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Queued {
+    /// It has no build scheduler, or one nobody could ask.
+    #[default]
+    Unknown,
+    Builds(Vec<Build>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -237,6 +248,14 @@ pub fn parse_report(text: &str) -> Result<Report, String> {
             "free_kb" => report.free = number().map(|kb| kb / KB_PER_GIB),
             "disk_kb" => report.disk = number().map(|kb| kb * 1024.0 / 1e9),
             "agent" => agents.push(fields),
+            // Anything but a readable board leaves the queue unknown, and the machine's own
+            // readings as they are.
+            "builds" => {
+                report.builds = serde_json::from_str(value)
+                    .ok()
+                    .and_then(|board| from_board(&board))
+                    .map_or(Queued::Unknown, Queued::Builds);
+            }
             _ => {}
         }
     }

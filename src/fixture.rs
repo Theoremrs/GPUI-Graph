@@ -1,5 +1,8 @@
 //! A made-up fleet. Every name, reading and message here is invented.
 
+use std::collections::BTreeMap;
+
+use crate::builds::{Build, BuildQueue, BuildState, Hold};
 use crate::telemetry::{
     Fleet, Job, Kind, Link, Machine, Memory, Origin, Reading, Run, RunState, Speaker, Turn,
 };
@@ -65,7 +68,57 @@ pub fn fleet() -> Fleet {
                 disk: 1.0,
             },
         ],
+        builds: builds(),
     }
+}
+
+/// One of each: a plain queue, one with a build at work and two short of disk space, an empty one,
+/// one nobody could read, and the last word from a machine that went away.
+fn builds() -> BTreeMap<String, BuildQueue> {
+    use BuildState::{Compiling, Held, Waiting};
+    let queue = |current, entries: &[(&str, &str, BuildState)]| BuildQueue::Known {
+        builds: entries
+            .iter()
+            .map(|(id, name, state)| Build {
+                id: (*id).into(),
+                name: (*name).into(),
+                state: *state,
+            })
+            .collect(),
+        current,
+    };
+    [
+        (LAPTOP, queue(true, &[])),
+        (
+            MINI,
+            queue(
+                true,
+                &[
+                    ("m1", "Search engine", Waiting),
+                    ("m2", "Gateway", Waiting),
+                    ("m3", "Handbook", Waiting),
+                    ("m4", "Search tools", Waiting),
+                    ("m5", "Site", Waiting),
+                ],
+            ),
+        ),
+        (
+            BUILD,
+            queue(
+                true,
+                &[
+                    ("b1", "Search engine", Compiling),
+                    ("b4", "Handbook", Waiting),
+                    ("b2", "Gateway", Held(Hold::Disk)),
+                    ("b3", "Search engine", Held(Hold::Disk)),
+                ],
+            ),
+        ),
+        (RUNNER, BuildQueue::Unavailable),
+        (RIG, queue(false, &[("r1", "Search tools", Waiting)])),
+    ]
+    .map(|(machine, queue)| (machine.to_string(), queue))
+    .into()
 }
 
 fn machines() -> Vec<Machine> {

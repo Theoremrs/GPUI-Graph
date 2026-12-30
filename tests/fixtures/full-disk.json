@@ -1,0 +1,1236 @@
+{
+ "about": "Invented. Two builds wait for disk space while a later one for another volume goes ahead.",
+ "frames": [
+  {
+   "source": "a recorded example",
+   "now": 1700000000,
+   "machines": [
+    {
+     "id": "mini",
+     "name": "Mac mini",
+     "kind": "desktop",
+     "system": "macOS",
+     "cores": 8,
+     "memory_total_gb": 16,
+     "readings": [
+      {
+       "at": 1699999970,
+       "cpu_percent": 62,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1699999985,
+       "cpu_percent": 63,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000000,
+       "cpu_percent": 64,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 41,
+        "handle": "sched101",
+        "check": "cargo",
+        "name": "Search engine"
+       },
+       {
+        "rank": "normal",
+        "sequence": 42,
+        "handle": "sched102",
+        "check": "cargo",
+        "name": "Gateway"
+       },
+       {
+        "rank": "normal",
+        "sequence": 43,
+        "handle": "sched103",
+        "check": "cargo",
+        "name": "Handbook"
+       }
+      ],
+      "read_at_ms": 1700000000000
+     }
+    },
+    {
+     "id": "ovh-1",
+     "name": "Build server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1699999970,
+       "cpu_percent": 69,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1699999985,
+       "cpu_percent": 70,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000000,
+       "cpu_percent": 71,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched900",
+        "check": "cargo",
+        "name": "Search engine"
+       }
+      ],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 60,
+        "handle": "sched910",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 61,
+        "handle": "sched911",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 62,
+        "handle": "sched912",
+        "check": "cargo",
+        "name": "Gateway"
+       }
+      ],
+      "read_at_ms": 1700000000000
+     }
+    },
+    {
+     "id": "ovh-2",
+     "name": "Second server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1699999970,
+       "cpu_percent": 20,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1699999985,
+       "cpu_percent": 21,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000000,
+       "cpu_percent": 22,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [],
+      "waiting": [],
+      "read_at_ms": 1700000000000
+     }
+    }
+   ],
+   "runs": [
+    {
+     "id": "r1",
+     "machine": "mini",
+     "title": "Speed up search",
+     "model": "Claude",
+     "status": "running",
+     "active_at": 1699999996
+    },
+    {
+     "id": "r2",
+     "machine": "ovh-1",
+     "title": "Split the gateway",
+     "model": "Codex",
+     "status": "running",
+     "active_at": 1699999991
+    }
+   ]
+  },
+  {
+   "source": "a recorded example",
+   "now": 1700000020,
+   "machines": [
+    {
+     "id": "mini",
+     "name": "Mac mini",
+     "kind": "desktop",
+     "system": "macOS",
+     "cores": 8,
+     "memory_total_gb": 16,
+     "readings": [
+      {
+       "at": 1699999990,
+       "cpu_percent": 62,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000005,
+       "cpu_percent": 63,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000020,
+       "cpu_percent": 64,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 43,
+        "handle": "sched103",
+        "check": "cargo",
+        "name": "Handbook"
+       },
+       {
+        "rank": "normal",
+        "sequence": 41,
+        "handle": "sched101",
+        "check": "cargo",
+        "name": "Search engine",
+        "waiting_for": "disk"
+       },
+       {
+        "rank": "normal",
+        "sequence": 42,
+        "handle": "sched102",
+        "check": "cargo",
+        "name": "Gateway",
+        "waiting_for": "disk"
+       }
+      ],
+      "read_at_ms": 1700000020000
+     }
+    },
+    {
+     "id": "ovh-1",
+     "name": "Build server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1699999990,
+       "cpu_percent": 69,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000005,
+       "cpu_percent": 70,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000020,
+       "cpu_percent": 71,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched900",
+        "check": "cargo",
+        "name": "Search engine"
+       }
+      ],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 60,
+        "handle": "sched910",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 61,
+        "handle": "sched911",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 62,
+        "handle": "sched912",
+        "check": "cargo",
+        "name": "Gateway"
+       }
+      ],
+      "read_at_ms": 1700000020000
+     }
+    },
+    {
+     "id": "ovh-2",
+     "name": "Second server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1699999990,
+       "cpu_percent": 20,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000005,
+       "cpu_percent": 21,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000020,
+       "cpu_percent": 22,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [],
+      "waiting": [],
+      "read_at_ms": 1700000020000
+     }
+    }
+   ],
+   "runs": [
+    {
+     "id": "r1",
+     "machine": "mini",
+     "title": "Speed up search",
+     "model": "Claude",
+     "status": "running",
+     "active_at": 1700000016
+    },
+    {
+     "id": "r2",
+     "machine": "ovh-1",
+     "title": "Split the gateway",
+     "model": "Codex",
+     "status": "running",
+     "active_at": 1700000011
+    }
+   ]
+  },
+  {
+   "source": "a recorded example",
+   "now": 1700000040,
+   "machines": [
+    {
+     "id": "mini",
+     "name": "Mac mini",
+     "kind": "desktop",
+     "system": "macOS",
+     "cores": 8,
+     "memory_total_gb": 16,
+     "readings": [
+      {
+       "at": 1700000010,
+       "cpu_percent": 62,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000025,
+       "cpu_percent": 63,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000040,
+       "cpu_percent": 64,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched103",
+        "check": "cargo",
+        "name": "Handbook"
+       }
+      ],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 41,
+        "handle": "sched101",
+        "check": "cargo",
+        "name": "Search engine",
+        "waiting_for": "disk"
+       },
+       {
+        "rank": "normal",
+        "sequence": 42,
+        "handle": "sched102",
+        "check": "cargo",
+        "name": "Gateway",
+        "waiting_for": "disk"
+       }
+      ],
+      "read_at_ms": 1700000040000
+     }
+    },
+    {
+     "id": "ovh-1",
+     "name": "Build server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1700000010,
+       "cpu_percent": 69,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000025,
+       "cpu_percent": 70,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000040,
+       "cpu_percent": 71,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched900",
+        "check": "cargo",
+        "name": "Search engine"
+       }
+      ],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 60,
+        "handle": "sched910",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 61,
+        "handle": "sched911",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 62,
+        "handle": "sched912",
+        "check": "cargo",
+        "name": "Gateway"
+       },
+       {
+        "rank": "normal",
+        "sequence": 63,
+        "handle": "sched913",
+        "check": "cargo",
+        "name": "Index"
+       },
+       {
+        "rank": "normal",
+        "sequence": 64,
+        "handle": "sched914",
+        "check": "cargo",
+        "name": "Handbook"
+       },
+       {
+        "rank": "normal",
+        "sequence": 65,
+        "handle": "sched915",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 66,
+        "handle": "sched916",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 67,
+        "handle": "sched917",
+        "check": "cargo",
+        "name": "Gateway"
+       },
+       {
+        "rank": "normal",
+        "sequence": 68,
+        "handle": "sched918",
+        "check": "cargo",
+        "name": "Index"
+       },
+       {
+        "rank": "normal",
+        "sequence": 69,
+        "handle": "sched919",
+        "check": "cargo",
+        "name": "Handbook"
+       },
+       {
+        "rank": "normal",
+        "sequence": 70,
+        "handle": "sched920",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 71,
+        "handle": "sched921",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 72,
+        "handle": "sched922",
+        "check": "cargo",
+        "name": "Gateway"
+       },
+       {
+        "rank": "normal",
+        "sequence": 73,
+        "handle": "sched923",
+        "check": "cargo",
+        "name": "Index"
+       },
+       {
+        "rank": "normal",
+        "sequence": 74,
+        "handle": "sched924",
+        "check": "cargo",
+        "name": "Handbook"
+       },
+       {
+        "rank": "normal",
+        "sequence": 75,
+        "handle": "sched925",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 76,
+        "handle": "sched926",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 77,
+        "handle": "sched927",
+        "check": "cargo",
+        "name": "Gateway"
+       }
+      ],
+      "read_at_ms": 1700000040000
+     }
+    },
+    {
+     "id": "ovh-2",
+     "name": "Second server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1700000010,
+       "cpu_percent": 20,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000025,
+       "cpu_percent": 21,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000040,
+       "cpu_percent": 22,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [],
+      "waiting": [],
+      "read_at_ms": 1700000040000
+     }
+    }
+   ],
+   "runs": [
+    {
+     "id": "r1",
+     "machine": "mini",
+     "title": "Speed up search",
+     "model": "Claude",
+     "status": "running",
+     "active_at": 1700000036
+    },
+    {
+     "id": "r2",
+     "machine": "ovh-1",
+     "title": "Split the gateway",
+     "model": "Codex",
+     "status": "running",
+     "active_at": 1700000031
+    }
+   ]
+  },
+  {
+   "source": "a recorded example",
+   "now": 1700000060,
+   "machines": [
+    {
+     "id": "mini",
+     "name": "Mac mini",
+     "kind": "desktop",
+     "system": "macOS",
+     "cores": 8,
+     "memory_total_gb": 16,
+     "readings": [
+      {
+       "at": 1699999940,
+       "cpu_percent": 62,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1699999955,
+       "cpu_percent": 63,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1699999970,
+       "cpu_percent": 64,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      }
+     ]
+    },
+    {
+     "id": "ovh-1",
+     "name": "Build server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1700000030,
+       "cpu_percent": 69,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000045,
+       "cpu_percent": 70,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000060,
+       "cpu_percent": 71,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched900",
+        "check": "cargo",
+        "name": "Search engine"
+       }
+      ],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 60,
+        "handle": "sched910",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 61,
+        "handle": "sched911",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 62,
+        "handle": "sched912",
+        "check": "cargo",
+        "name": "Gateway"
+       },
+       {
+        "rank": "normal",
+        "sequence": 63,
+        "handle": "sched913",
+        "check": "cargo",
+        "name": "Index"
+       },
+       {
+        "rank": "normal",
+        "sequence": 64,
+        "handle": "sched914",
+        "check": "cargo",
+        "name": "Handbook"
+       },
+       {
+        "rank": "normal",
+        "sequence": 65,
+        "handle": "sched915",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 66,
+        "handle": "sched916",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 67,
+        "handle": "sched917",
+        "check": "cargo",
+        "name": "Gateway"
+       },
+       {
+        "rank": "normal",
+        "sequence": 68,
+        "handle": "sched918",
+        "check": "cargo",
+        "name": "Index"
+       },
+       {
+        "rank": "normal",
+        "sequence": 69,
+        "handle": "sched919",
+        "check": "cargo",
+        "name": "Handbook"
+       },
+       {
+        "rank": "normal",
+        "sequence": 70,
+        "handle": "sched920",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 71,
+        "handle": "sched921",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 72,
+        "handle": "sched922",
+        "check": "cargo",
+        "name": "Gateway"
+       },
+       {
+        "rank": "normal",
+        "sequence": 73,
+        "handle": "sched923",
+        "check": "cargo",
+        "name": "Index"
+       },
+       {
+        "rank": "normal",
+        "sequence": 74,
+        "handle": "sched924",
+        "check": "cargo",
+        "name": "Handbook"
+       },
+       {
+        "rank": "normal",
+        "sequence": 75,
+        "handle": "sched925",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 76,
+        "handle": "sched926",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 77,
+        "handle": "sched927",
+        "check": "cargo",
+        "name": "Gateway"
+       }
+      ],
+      "read_at_ms": 1700000060000
+     }
+    },
+    {
+     "id": "ovh-2",
+     "name": "Second server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1700000030,
+       "cpu_percent": 20,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000045,
+       "cpu_percent": 21,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000060,
+       "cpu_percent": 22,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [],
+      "waiting": [],
+      "read_at_ms": 1700000060000
+     }
+    }
+   ],
+   "runs": [
+    {
+     "id": "r1",
+     "machine": "mini",
+     "title": "Speed up search",
+     "model": "Claude",
+     "status": "running",
+     "active_at": 1700000056
+    },
+    {
+     "id": "r2",
+     "machine": "ovh-1",
+     "title": "Split the gateway",
+     "model": "Codex",
+     "status": "running",
+     "active_at": 1700000051
+    }
+   ]
+  },
+  {
+   "source": "a recorded example",
+   "now": 1700000080,
+   "machines": [
+    {
+     "id": "mini",
+     "name": "Mac mini",
+     "kind": "desktop",
+     "system": "macOS",
+     "cores": 8,
+     "memory_total_gb": 16,
+     "readings": [
+      {
+       "at": 1700000050,
+       "cpu_percent": 62,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000065,
+       "cpu_percent": 63,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000080,
+       "cpu_percent": 64,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched101",
+        "check": "cargo",
+        "name": "Search engine"
+       }
+      ],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 57,
+        "handle": "sched102",
+        "check": "cargo",
+        "name": "Gateway"
+       }
+      ],
+      "read_at_ms": 1700000080000
+     }
+    },
+    {
+     "id": "ovh-1",
+     "name": "Build server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1700000050,
+       "cpu_percent": 69,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000065,
+       "cpu_percent": 70,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000080,
+       "cpu_percent": 71,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched900",
+        "check": "cargo",
+        "name": "Search engine"
+       }
+      ],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 60,
+        "handle": "sched910",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 61,
+        "handle": "sched911",
+        "check": "cargo",
+        "name": "Search tools"
+       },
+       {
+        "rank": "normal",
+        "sequence": 62,
+        "handle": "sched912",
+        "check": "cargo",
+        "name": "Gateway"
+       },
+       {
+        "rank": "normal",
+        "sequence": 63,
+        "handle": "sched913",
+        "check": "cargo",
+        "name": "Index"
+       },
+       {
+        "rank": "normal",
+        "sequence": 64,
+        "handle": "sched914",
+        "check": "cargo",
+        "name": "Handbook"
+       },
+       {
+        "rank": "normal",
+        "sequence": 65,
+        "handle": "sched915",
+        "check": "cargo",
+        "name": "Site"
+       }
+      ],
+      "read_at_ms": 1700000080000
+     }
+    },
+    {
+     "id": "ovh-2",
+     "name": "Second server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1700000050,
+       "cpu_percent": 20,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000065,
+       "cpu_percent": 21,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000080,
+       "cpu_percent": 22,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [],
+      "waiting": [],
+      "read_at_ms": 1700000080000
+     }
+    }
+   ],
+   "runs": [
+    {
+     "id": "r1",
+     "machine": "mini",
+     "title": "Speed up search",
+     "model": "Claude",
+     "status": "running",
+     "active_at": 1700000076
+    },
+    {
+     "id": "r2",
+     "machine": "ovh-1",
+     "title": "Split the gateway",
+     "model": "Codex",
+     "status": "running",
+     "active_at": 1700000071
+    }
+   ]
+  },
+  {
+   "source": "a recorded example",
+   "now": 1700000100,
+   "machines": [
+    {
+     "id": "mini",
+     "name": "Mac mini",
+     "kind": "desktop",
+     "system": "macOS",
+     "cores": 8,
+     "memory_total_gb": 16,
+     "readings": [
+      {
+       "at": 1700000070,
+       "cpu_percent": 62,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000085,
+       "cpu_percent": 63,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      },
+      {
+       "at": 1700000100,
+       "cpu_percent": 64,
+       "memory_available_gb": 6.2,
+       "disk_free_gb": 31
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched102",
+        "check": "cargo",
+        "name": "Gateway"
+       }
+      ],
+      "waiting": [],
+      "read_at_ms": 1700000100000
+     }
+    },
+    {
+     "id": "ovh-1",
+     "name": "Build server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1700000070,
+       "cpu_percent": 69,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000085,
+       "cpu_percent": 70,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      },
+      {
+       "at": 1700000100,
+       "cpu_percent": 71,
+       "memory_available_gb": 40,
+       "disk_free_gb": 210
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [
+       {
+        "handle": "sched900",
+        "check": "cargo",
+        "name": "Search engine"
+       }
+      ],
+      "waiting": [
+       {
+        "rank": "normal",
+        "sequence": 60,
+        "handle": "sched910",
+        "check": "cargo",
+        "name": "Site"
+       },
+       {
+        "rank": "normal",
+        "sequence": 61,
+        "handle": "sched911",
+        "check": "cargo",
+        "name": "Search tools"
+       }
+      ],
+      "read_at_ms": 1700000100000
+     }
+    },
+    {
+     "id": "ovh-2",
+     "name": "Second server",
+     "kind": "server",
+     "system": "Linux",
+     "cores": 32,
+     "memory_total_gb": 128,
+     "readings": [
+      {
+       "at": 1700000070,
+       "cpu_percent": 20,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000085,
+       "cpu_percent": 21,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      },
+      {
+       "at": 1700000100,
+       "cpu_percent": 22,
+       "memory_available_gb": 96,
+       "disk_free_gb": 640
+      }
+     ],
+     "builds": {
+      "slots": 1,
+      "running": [],
+      "waiting": [],
+      "read_at_ms": 1700000100000
+     }
+    }
+   ],
+   "runs": [
+    {
+     "id": "r1",
+     "machine": "mini",
+     "title": "Speed up search",
+     "model": "Claude",
+     "status": "running",
+     "active_at": 1700000096
+    },
+    {
+     "id": "r2",
+     "machine": "ovh-1",
+     "title": "Split the gateway",
+     "model": "Codex",
+     "status": "running",
+     "active_at": 1700000091
+    }
+   ]
+  }
+ ]
+}

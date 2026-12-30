@@ -2,6 +2,7 @@
 //! and the placement preview.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 
 use gpui_graph::{
@@ -12,17 +13,20 @@ use gpui_graph::{
 use gpui_graph_canvas::{
     CanvasCaption, CanvasPalette, EdgeDecoration, EdgeEmphasis, EdgeLabelPolicy,
     EdgePresentationStyle, EdgePresenter, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs,
-    NodeTone,
+    NodeMenu, NodeTone,
 };
 use gpui_kit::{AnyElement, App, Context, Hsla, Window};
 
+use crate::app::ToggleBuildQueue;
+use crate::builds::BuildQueue;
 use crate::cards::{
     MACHINE_HEIGHT, MACHINE_WIDTH, NEXT_JOB_PORT, OFFLINE_HEIGHT, QUEUE_HEIGHT, QUEUE_WIDTH,
     RUN_HEIGHT, RUN_WIDTH, queue_height,
 };
 use crate::history::{BRANCHES, Branch, Checkout, History};
 use crate::look::{level_color, strained};
-use crate::shelf::nearest_room;
+use crate::queues::{BUILD_PREFIX, Queues};
+use crate::shelf::{BUILD_HEIGHT, BUILD_WIDTH, LEAD, nearest_room, room_below};
 use crate::telemetry::{Fleet, Job, Level, Machine, Origin, Run, RunState, Strain, best_place};
 
 const QUEUE_ID: &str = "queue";
@@ -43,6 +47,8 @@ pub enum Subject {
     Queue,
     Machine(String),
     Run(String),
+    /// A build in the open queue of the machine it names first.
+    Build(String, String),
 }
 
 /// How far into the fleet the window is looking.
@@ -69,6 +75,14 @@ enum Light {
     Strained,
     Receding,
     Simulated,
+    /// Between a machine and a build in its queue.
+    Queued,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Wire {
+    light: Light,
+    corners: Vec<CanvasPoint>,
 }
 
 fn machine_height(machine: &Machine) -> f32 {
@@ -79,7 +93,7 @@ fn machine_height(machine: &Machine) -> f32 {
     }
 }
 
-type Lights = Arc<RwLock<BTreeMap<ConnectionId, Light>>>;
+type Lights = Arc<RwLock<BTreeMap<ConnectionId, Wire>>>;
 
 pub struct FleetHost {
     pub fleet: Fleet,
@@ -98,6 +112,9 @@ pub struct FleetHost {
     /// The run last chosen, which is where a branch leads back to.
     last_run: Option<String>,
     preview: Option<Preview>,
+    queues: Queues,
+    /// The canvas with the open build queues on it, while there are any.
+    drawing: Option<CanvasRecord>,
     lights: Lights,
 }
 
@@ -123,6 +140,8 @@ impl FleetHost {
             branches: BRANCHES.to_vec(),
             last_run: None,
             preview: None,
+            queues: Queues::default(),
+            drawing: None,
             lights: Lights::default(),
         };
         host.arrange_afresh();
@@ -195,6 +214,11 @@ impl FleetHost {
 
         let previewed = self.preview.as_ref().map(|preview| preview.job.id.clone());
         self.clear_preview();
+        // Held by its machine, in case the build itself is gone afterwards.
+        let chosen_build = self
+            .selected
+            .as_ref()
+            .and_then(|id| Some((id.clone(), self.queues.build(id)?.0.to_owned())));
         self.fleet = fleet;
         let waits = |id: &String| self.fleet.queue.iter().any(|job| job.id == *id);
         self.chosen_job = self.chosen_job.take().filter(waits);
@@ -228,7 +252,7 @@ impl FleetHost {
                 .filter(|(_, subject)| match subject {
                     Subject::Machine(id) => self.fleet.machine(id).is_none(),
                     Subject::Run(id) => self.fleet.run(id).is_none(),
-                    Subject::Queue => false,
+                    Subject::Queue | Subject::Build(..) => false,
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -250,6 +274,12 @@ impl FleetHost {
             } else {
                 self.make_room(&rehomed);
             }
+        }
+        self.arrange_queues();
+        if let Some((id, machine)) = chosen_build
+            && self.queues.build(&id).is_none()
+        {
+            self.selected = self.placement_of(Subject::Machine(machine)).cloned();
         }
         // The same job is compared again. When it has left, no other job takes its place.
         if let Some(id) = previewed {
@@ -369,7 +399,120 @@ impl FleetHost {
                 let subject = self.subjects.get(&placement.placement_id)?;
                 (Some(subject) != except).then(|| self.space_of(subject, placement.position))
             })
+            .chain(
+                self.queues
+                    .footprints(|machine| self.space_of_machine(machine)),
+            )
             .collect()
+    }
+
+    fn space_of_machine(&self, machine: &str) -> Option<CanvasRect> {
+        let subject = Subject::Machine(machine.into());
+        let at = self.position_of(subject.clone())?;
+        let mut space = self.space_of(&subject, at);
+        // Its port is halfway down the card as it is drawn now.
+        space.height = machine_height(self.fleet.machine(machine)?);
+        Some(space)
+    }
+
+    /// Give every open queue the builds it has now, and room that is still free.
+    fn arrange_queues(&mut self) {
+        let mut queues = std::mem::take(&mut self.queues);
+        let cards: Vec<(Subject, CanvasRect)> = self
+            .base()
+            .placements
+            .iter()
+            .filter_map(|placement| {
+                let subject = self.subjects.get(&placement.placement_id)?;
+                Some((subject.clone(), self.space_of(subject, placement.position)))
+            })
+            .collect();
+        let of_machine = |machine: &str, subject: &Subject| matches!(subject, Subject::Machine(id) if id == machine);
+        queues.arrange(
+            &self.fleet.builds,
+            |machine| {
+                let space = self.space_of_machine(machine)?;
+                // Rows of machines that stand in their column start level, past the runs.
+                let aligned = if space.right() <= RUNS_X {
+                    RUNS_X + RUN_WIDTH + LEAD
+                } else {
+                    0.0
+                };
+                Some((space, aligned))
+            },
+            |machine| {
+                cards
+                    .iter()
+                    .filter(|(subject, _)| !of_machine(machine, subject))
+                    .map(|(_, space)| *space)
+                    .collect()
+            },
+        );
+        self.queues = queues;
+    }
+
+    /// Show the builds waiting for a machine, or put them away again.
+    pub fn toggle_queue(&mut self, machine: &str, cx: &mut Context<Self>) {
+        if self.in_history || self.fleet.machine(machine).is_none() {
+            return;
+        }
+        if self.queues.is_open(machine) {
+            let inside = self
+                .selected
+                .as_ref()
+                .and_then(|id| self.queues.build(id))
+                .is_some_and(|(owner, _)| owner == machine);
+            if inside {
+                self.selected = self.placement_of(Subject::Machine(machine.into())).cloned();
+            }
+            self.queues.close(machine);
+        } else {
+            self.queues.open(machine);
+            self.arrange_queues();
+        }
+        self.relight();
+        cx.notify();
+    }
+
+    /// The machine a command about "this machine" means.
+    pub fn machine_in_hand(&self) -> Option<String> {
+        match self.selected.as_ref().and_then(|id| self.subject(id)) {
+            Some(Subject::Machine(id) | Subject::Build(id, _)) => Some(id),
+            Some(Subject::Run(id)) => Some(self.fleet.run(&id)?.machine.clone()),
+            _ => self.open_machine().map(|machine| machine.id.clone()),
+        }
+    }
+
+    pub fn open_queues(&self) -> Vec<String> {
+        self.queues.machines().map(str::to_owned).collect()
+    }
+
+    /// The build queue a machine's card stands in front of, while it is open.
+    pub fn open_queue(&self, machine: &str) -> Option<&BuildQueue> {
+        self.queues
+            .is_open(machine)
+            .then(|| self.fleet.builds_on(machine))
+    }
+
+    /// The open machines with the first `most` builds of each.
+    pub fn queues_span(&self, most: usize) -> Option<CanvasRect> {
+        self.queues
+            .machines()
+            .filter_map(|machine| self.space_of_machine(machine))
+            .chain(self.queues.heads(most))
+            .reduce(|a, b| a.union(&b))
+    }
+
+    pub fn is_moving(&self) -> bool {
+        self.queues.is_moving()
+    }
+
+    pub fn advance(&mut self, seconds: f32, cx: &mut Context<Self>) {
+        if self.queues.is_moving() {
+            self.queues.advance(seconds);
+            self.relight();
+            cx.notify();
+        }
     }
 
     /// Machines keep room for their whole card, also while it is reduced to one line.
@@ -378,6 +521,7 @@ impl FleetHost {
             Subject::Machine(_) => (MACHINE_WIDTH, MACHINE_HEIGHT),
             Subject::Run(_) => (RUN_WIDTH, RUN_HEIGHT),
             Subject::Queue => (QUEUE_WIDTH, queue_height(self.fleet.queue.len())),
+            Subject::Build(..) => (BUILD_WIDTH, BUILD_HEIGHT),
         };
         CanvasRect::new(at.x, at.y, width, height)
     }
@@ -566,7 +710,14 @@ impl FleetHost {
     }
 
     pub fn subject(&self, placement_id: &PlacementId) -> Option<Subject> {
-        self.subjects.get(placement_id).cloned()
+        self.subjects.get(placement_id).cloned().or_else(|| {
+            let (machine, build) = self.queues.build(placement_id)?;
+            Some(Subject::Build(machine.into(), build.id.clone()))
+        })
+    }
+
+    pub fn queue(&self) -> &Queues {
+        &self.queues
     }
 
     pub fn placement_of(&self, subject: Subject) -> Option<&PlacementId> {
@@ -620,7 +771,7 @@ impl FleetHost {
         };
         match subject {
             Subject::Queue => true,
-            Subject::Machine(id) => id != open.id,
+            Subject::Machine(id) | Subject::Build(id, _) => id != open.id,
             Subject::Run(id) => self.fleet.run(&id).is_none_or(|run| run.machine != open.id),
         }
     }
@@ -656,6 +807,13 @@ impl FleetHost {
                 self.clear_preview();
                 self.relight();
                 cx.notify();
+            }
+            View::Fleet if !self.in_history => {
+                // The queue opened last closes first.
+                let Some(machine) = self.open_queues().pop() else {
+                    return false;
+                };
+                self.toggle_queue(&machine, cx);
             }
             View::Fleet => return false,
         }
@@ -728,12 +886,12 @@ impl FleetHost {
         if let Some(history) = self.history() {
             return &history.canvas.connections;
         }
-        self.owner
-            .canvas(&self.canvas_id)
-            .map_or(&[], |canvas| &canvas.connections)
+        &self.drawing.as_ref().unwrap_or(self.base()).connections
     }
 
+    /// Redraw what lies over the canvas and decide how each wire looks.
     fn relight(&mut self) {
+        self.drawing = self.queues.draw(self.base());
         let lights = self
             .connections()
             .iter()
@@ -760,9 +918,27 @@ impl FleetHost {
                         }
                         _ => Light::Idle,
                     },
-                    _ => Light::Simulated,
+                    ConnectionTarget::Container { placement_id } => {
+                        match self.queues.build(placement_id) {
+                            Some((machine, _))
+                                if self.recedes(Subject::Machine(machine.into())) =>
+                            {
+                                Light::Receding
+                            }
+                            Some(_) => Light::Queued,
+                            None => Light::Simulated,
+                        }
+                    }
+                    _ => Light::Idle,
                 };
-                (connection.connection_id.clone(), light)
+                let corners = match &connection.to {
+                    ConnectionTarget::Container { placement_id } => {
+                        self.queues.corners(placement_id)
+                    }
+                    _ => None,
+                };
+                let corners = corners.map_or(Vec::new(), Vec::from);
+                (connection.connection_id.clone(), Wire { light, corners })
             })
             .collect();
         if let Ok(mut shared) = self.lights.write() {
@@ -790,7 +966,7 @@ impl GraphCanvasHost for FleetHost {
         if let Some(history) = self.history().filter(|h| h.canvas.canvas_id == *id) {
             Some(&history.canvas)
         } else {
-            self.owner.canvas(id)
+            self.drawing.as_ref().or_else(|| self.owner.canvas(id))
         }
     }
 
@@ -799,7 +975,10 @@ impl GraphCanvasHost for FleetHost {
         // giving an invisible card keyboard focus or activation in History.
         self.selected
             .as_ref()
-            .filter(|id| !self.in_history || self.subjects.get(*id) != Some(&Subject::Queue))
+            .filter(|id| {
+                !self.in_history
+                    || !matches!(self.subject(id), Some(Subject::Queue | Subject::Build(..)))
+            })
             .cloned()
     }
 
@@ -821,6 +1000,8 @@ impl GraphCanvasHost for FleetHost {
             Some(Subject::Machine(id)) => self.open(View::Machine(id), cx),
             Some(Subject::Run(id)) => self.open(View::Run(id), cx),
             Some(Subject::Queue) => self.toggle_preview(cx),
+            // Everything known about a build is on its card.
+            Some(Subject::Build(..)) => {}
             None => {
                 if let Some(run) = self.branch(placement_id).and_then(|b| self.run_behind(&b)) {
                     self.open(View::Run(run.into()), cx);
@@ -856,6 +1037,11 @@ impl GraphCanvasHost for FleetHost {
                 .filter(|machine| machine.is_online())
                 .map(|machine| machine.health().label()),
             PlacementTarget::ActiveRun { run_id, .. } if run_id == QUEUE_ID => Some("Waiting"),
+            PlacementTarget::ActiveRun { run_id, .. } if run_id.starts_with(BUILD_PREFIX) => self
+                .queues
+                .build(&PlacementId::new(run_id.clone()))
+                .filter(|(machine, _)| self.fleet.builds_on(machine).is_current())
+                .map(|(_, build)| build.state_label()),
             PlacementTarget::ActiveRun { run_id, .. } => self
                 .fleet
                 .run(run_id)
@@ -889,6 +1075,7 @@ impl GraphCanvasHost for FleetHost {
             Subject::Queue => (QUEUE_WIDTH, QUEUE_HEIGHT),
             Subject::Machine(id) => (MACHINE_WIDTH, machine_height(self.fleet.machine(&id)?)),
             Subject::Run(_) => (RUN_WIDTH, RUN_HEIGHT),
+            Subject::Build(..) => (BUILD_WIDTH, BUILD_HEIGHT),
         };
         Some(MeasuredNodeSize { width, height })
     }
@@ -932,8 +1119,68 @@ impl GraphCanvasHost for FleetHost {
             .is_ok()
         {
             self.moved.insert(placement_id.clone());
+            // A machine takes its queue along. Any other card lets a queue be until it is dropped.
+            if let Some(Subject::Machine(id)) = self.subject(placement_id)
+                && self.queues.is_open(&id)
+            {
+                self.arrange_queues();
+                self.queues.advance(f32::MAX);
+            }
+            self.relight();
             cx.notify();
         }
+    }
+
+    fn finish_move(
+        &mut self,
+        canvas_id: &CanvasId,
+        placement_id: &PlacementId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(subject) = self.subjects.get(placement_id).cloned() else {
+            return;
+        };
+        if self.in_history {
+            return;
+        }
+        // The canvas draws a card dropped onto others below them. Make that its place, or it would
+        // be somewhere else than everything new is kept clear of.
+        if let Some(at) = self.position_of(subject.clone()) {
+            let others: Vec<_> = self
+                .base()
+                .placements
+                .iter()
+                .filter(|other| other.placement_id != *placement_id)
+                .filter_map(|other| {
+                    let subject = self.subjects.get(&other.placement_id)?;
+                    Some(self.space_of(subject, other.position))
+                })
+                .collect();
+            let free = room_below(self.space_of(&subject, at), &others);
+            if free != at {
+                let _ = self.owner.move_placement(canvas_id, placement_id, free);
+            }
+        }
+        self.arrange_queues();
+        self.relight();
+        cx.notify();
+    }
+
+    fn drawn_offset(&self, placement_id: &PlacementId, _: &App) -> CanvasPoint {
+        self.queues.offset(placement_id)
+    }
+
+    fn node_menu(&self, placement_id: &PlacementId, _: &App) -> Option<NodeMenu> {
+        let Subject::Machine(id) = self.subject(placement_id)? else {
+            return None;
+        };
+        if self.in_history {
+            return None;
+        }
+        let open = self.queues.is_open(&id);
+        Some(Rc::new(move |menu, _, _| {
+            menu.menu_with_check("Build Queue", open, Box::new(ToggleBuildQueue))
+        }))
     }
 
     fn render_host_node(
@@ -952,11 +1199,8 @@ struct FleetWires {
 
 impl FleetWires {
     fn light(&self, connection: &GraphConnection) -> Option<Light> {
-        self.lights
-            .read()
-            .ok()?
-            .get(&connection.connection_id)
-            .copied()
+        let lights = self.lights.read().ok()?;
+        lights.get(&connection.connection_id).map(|wire| wire.light)
     }
 }
 
@@ -973,7 +1217,7 @@ impl EdgePresenter for FleetWires {
     ) -> Option<EdgePresentationStyle> {
         let palette = CanvasPalette::of(cx);
         let (stroke_color, stroke_width_px) = match self.light(connection)? {
-            Light::Idle => (palette.idle, 1.25),
+            Light::Idle | Light::Queued => (palette.idle, 1.25),
             Light::Strained => (strained(cx), 2.0),
             Light::Receding => (palette.idle.opacity(0.35), 1.0),
             Light::Simulated => (palette.active, 1.75),
@@ -993,12 +1237,20 @@ impl EdgePresenter for FleetWires {
         EdgeDecoration {
             emphasis: match light {
                 Light::Strained | Light::Simulated => EdgeEmphasis::Active,
-                Light::Idle => EdgeEmphasis::Normal,
+                Light::Idle | Light::Queued => EdgeEmphasis::Normal,
                 Light::Receding => EdgeEmphasis::Quiet,
             },
             arrow: false,
             label: EdgeLabelPolicy::Hidden,
             ..EdgeDecoration::default()
         }
+    }
+
+    fn corners(&self, connection: &GraphConnection) -> Vec<CanvasPoint> {
+        self.lights
+            .read()
+            .ok()
+            .and_then(|lights| Some(lights.get(&connection.connection_id)?.corners.clone()))
+            .unwrap_or_default()
     }
 }

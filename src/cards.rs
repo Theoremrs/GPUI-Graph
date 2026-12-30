@@ -7,6 +7,7 @@ use gpui_graph_canvas::{
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -14,8 +15,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, rems,
 };
 
+use crate::builds::{BuildQueue, BuildState, Hold};
 use crate::host::{FleetHost, Subject, View};
 use crate::look::{Trace, level_color, machine_icon, plate, sparkline, strained, verdict};
+use crate::shelf::BUILD_HEIGHT;
 use crate::telemetry::{
     self, CPU, Fit, MEMORY, Machine, Origin, Run, RunState, Strain, ago, gb, held,
 };
@@ -35,6 +38,9 @@ pub const MACHINE_HEIGHT: f32 = 114.0;
 pub const OFFLINE_HEIGHT: f32 = 50.0;
 pub const RUN_HEIGHT: f32 = 40.0;
 
+/// Buttons keep a size that can be hit. Below this zoom that is taller than the smallest card, which
+/// would push its neighbours away, and Return still opens the card.
+const ROOM_FOR_BUTTONS: f32 = 0.62;
 pub const CARD_RADIUS: f32 = 0.375;
 const SMALL: f32 = 0.6875;
 
@@ -44,6 +50,17 @@ impl FleetHost {
         args: &HostNodeRenderArgs<'_>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // While its queue is open, a machine is the start of it: what it is, and its name.
+        if let Some(Subject::Machine(id)) = self.subject(&args.placement.placement_id)
+            && self.history().is_none()
+            && self.preview().is_none()
+            && let Some(queue) = self.open_queue(&id)
+        {
+            return Some(self.queue_machine_card(self.fleet.machine(&id)?, queue, args, cx));
+        }
+        if let Some(Subject::Build(..)) = self.subject(&args.placement.placement_id) {
+            return self.build_card(args, cx);
+        }
         if self.history().is_some() || args.detail_level == SemanticDetailLevel::CompactSummary {
             return self.summary_card(args, cx);
         }
@@ -59,6 +76,7 @@ impl FleetHost {
                 }
             }
             Subject::Run(id) => self.run_card(self.fleet.run(id)?, args, cx),
+            Subject::Build(..) => return self.build_card(args, cx),
         };
         let recedes = self.recedes(subject);
         Some(
@@ -185,6 +203,7 @@ impl FleetHost {
                 )
             }
             Some(Subject::Queue) => return Some(self.queue_card(args, cx)),
+            Some(Subject::Build(..)) => return self.build_card(args, cx),
         };
         let height = if history.is_some() {
             crate::history::History::size(&args.placement.target).height
@@ -240,17 +259,21 @@ impl FleetHost {
             h_flex()
                 .w_full()
                 .child(div().flex_1().min_w_0().child(node.drag_area(row)))
-                .child(
-                    Button::new(SharedString::from(format!("inspect-{}", id.as_str())))
-                        .ghost()
-                        .xsmall()
-                        .min_w(px(24.))
-                        .min_h(px(24.))
-                        .icon(IconName::ChevronRight)
-                        .accessibility_label(inspect)
-                        .tooltip("Inspect (Return)")
-                        .on_click(cx.listener(move |host, _, _, cx| host.open(view.clone(), cx))),
-                ),
+                .when(args.zoom >= ROOM_FOR_BUTTONS, |row| {
+                    row.child(
+                        Button::new(SharedString::from(format!("inspect-{}", id.as_str())))
+                            .ghost()
+                            .xsmall()
+                            .min_w(px(24.))
+                            .min_h(px(24.))
+                            .icon(IconName::ChevronRight)
+                            .accessibility_label(inspect)
+                            .tooltip("Inspect (Return)")
+                            .on_click(
+                                cx.listener(move |host, _, _, cx| host.open(view.clone(), cx)),
+                            ),
+                    )
+                }),
         );
         for key in [PortKey::Assignment, PortKey::Contents, PortKey::Provider] {
             if node.is_connected(&key) {
@@ -258,6 +281,195 @@ impl FleetHost {
             }
         }
         Some(sheet.into_any_element())
+    }
+
+    fn queue_machine_card(
+        &self,
+        machine: &Machine,
+        queue: &BuildQueue,
+        args: &HostNodeRenderArgs<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = CanvasPalette::of(cx);
+        let health = machine.health();
+        let online = machine.is_online();
+        let compact = args.detail_level == SemanticDetailLevel::CompactSummary;
+        let tint = if health.is_strained() {
+            level_color(health.level, cx)
+        } else if online {
+            cx.theme().blue
+        } else {
+            cx.theme().muted_foreground
+        };
+        let note = queue.note();
+        let id = machine.id.clone();
+        let (height, glyph) = if online {
+            (MACHINE_HEIGHT, 4.0)
+        } else {
+            (OFFLINE_HEIGHT, 2.25)
+        };
+        let body = h_flex()
+            .w_full()
+            .h(rems(height / 16.0))
+            .px(rems(0.75))
+            .gap(rems(0.75))
+            .child(plate(machine_icon(machine.kind), tint, glyph))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(rems(if compact { 1.375 } else { 1.0625 }))
+                            .line_height(rems(1.5))
+                            .child(machine.name.clone()),
+                    )
+                    .children(note.map(|note| {
+                        div()
+                            .truncate()
+                            .text_size(rems(if compact { 0.9375 } else { 0.75 }))
+                            .line_height(rems(1.125))
+                            .text_color(palette.ink_muted)
+                            .child(note)
+                    })),
+            );
+        let recedes = self.recedes(Subject::Machine(id.clone()));
+        let mut sheet = NodeSheet::new(
+            SharedString::from(format!("queue-of-{id}")),
+            match note {
+                Some(note) => format!("{}, {note}", machine.name),
+                None => format!("{}, build queue", machine.name),
+            },
+        )
+        .tone(if online {
+            NodeTone::Neutral
+        } else {
+            NodeTone::Unavailable
+        })
+        .when(health.is_strained(), |sheet| sheet.outline(tint))
+        .corner_radius(CARD_RADIUS)
+        .selected(args.is_selected)
+        .child(args.node.drag_area(body));
+        for key in [PortKey::Contents, PortKey::Provider] {
+            if args.node.is_connected(&key) {
+                sheet = sheet.child(socket(args.node, key, NodeTone::Neutral, &palette));
+            }
+        }
+        div()
+            .w_full()
+            .when(recedes, |card| card.opacity(0.4))
+            .child(sheet)
+            .into_any_element()
+    }
+
+    /// One build. Its place says when its turn comes, so nothing on the card does.
+    fn build_card(
+        &self,
+        args: &HostNodeRenderArgs<'_>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let placement = &args.placement.placement_id;
+        let (machine, build) = self.queue().build(placement)?;
+        let palette = CanvasPalette::of(cx);
+        let theme = cx.theme();
+        let current = self.fleet.builds_on(machine).is_current();
+        // What was compiling when a machine fell silent may be long done.
+        let compiling = current && build.state == BuildState::Compiling;
+        let (tint, sign) = match build.state {
+            BuildState::Compiling if !current => (theme.muted_foreground, None),
+            BuildState::Compiling => (theme.blue, Some((IconName::LoaderCircle, theme.blue))),
+            BuildState::Waiting => (theme.muted_foreground, None),
+            BuildState::Held(Hold::Disk) => (
+                theme.muted_foreground,
+                Some((IconName::HardDrive, strained(cx))),
+            ),
+            BuildState::Held(Hold::Other) => (
+                theme.muted_foreground,
+                Some((IconName::Pause, strained(cx))),
+            ),
+        };
+        let told = if current {
+            format!("{}, {}", build.name, build.state_label())
+        } else {
+            format!("{}, may be out of date", build.name)
+        };
+        // Far away, the glyph alone still marks one build.
+        let glyph_only = args.zoom < 0.5;
+        let compact = args.detail_level == SemanticDetailLevel::CompactSummary;
+        let row = h_flex()
+            .id(SharedString::from(format!("{}-row", placement.as_str())))
+            .relative()
+            .w_full()
+            .h(rems(BUILD_HEIGHT / 16.0))
+            .px(rems(0.375))
+            .gap(rems(0.375))
+            .when(glyph_only, |row| row.justify_center())
+            .child(if glyph_only {
+                Icon::new(IconName::Hammer)
+                    .size(rems(1.5))
+                    .text_color(tint)
+                    .into_any_element()
+            } else {
+                plate(IconName::Hammer, tint, 1.125)
+            })
+            .when(!glyph_only, |row| {
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rems(if compact { 0.875 } else { 0.75 }))
+                        .when(compiling, |name| name.font_weight(FontWeight::MEDIUM))
+                        .when(
+                            matches!(build.state, BuildState::Held(_)) || !current,
+                            |name| name.text_color(palette.ink_muted),
+                        )
+                        .child(build.name.clone()),
+                )
+                .children(sign.map(|(sign, tint)| {
+                    Icon::new(sign)
+                        .size(rems(0.75))
+                        .flex_shrink_0()
+                        .text_color(tint)
+                }))
+            })
+            .tooltip({
+                let told = SharedString::from(told.clone());
+                move |window, cx| Tooltip::new(told.clone()).build(window, cx)
+            })
+            .child(socket(
+                args.node,
+                PortKey::Contents,
+                if compiling {
+                    NodeTone::Active
+                } else {
+                    NodeTone::Neutral
+                },
+                &palette,
+            ));
+        let sheet = NodeSheet::new(SharedString::from(placement.as_str().to_string()), told)
+            .tone(if current {
+                NodeTone::Neutral
+            } else {
+                NodeTone::Unavailable
+            })
+            .corner_radius(CARD_RADIUS)
+            .selected(args.is_selected)
+            .child(row);
+        let faded = if self.recedes(Subject::Machine(machine.into())) {
+            0.4
+        } else {
+            self.queue().opacity(placement)
+        };
+        Some(
+            div()
+                .w_full()
+                .when(faded < 1.0, |card| card.opacity(faded))
+                .child(sheet)
+                .into_any_element(),
+        )
     }
 
     fn queue_card(&self, args: &HostNodeRenderArgs<'_>, cx: &mut Context<Self>) -> AnyElement {
@@ -350,32 +562,34 @@ impl FleetHost {
             );
         }
         sheet
-            .child(
-                v_flex()
-                    .w_full()
-                    .px(rems(0.5))
-                    .py(rems(0.375))
-                    .border_t_1()
-                    .border_color(palette.hairline)
-                    .child(
-                        Button::new("fleet-preview")
-                            .xsmall()
-                            .min_h(px(24.))
-                            .outline()
-                            .w_full()
-                            .label(if previewing {
-                                "Clear preview"
-                            } else {
-                                "Preview capacity"
-                            })
-                            .tooltip(if previewing {
-                                "Clear the preview (Esc)"
-                            } else {
-                                "Compare memory, CPU and disk only. No job starts (⌘P)."
-                            })
-                            .on_click(cx.listener(|host, _, _, cx| host.toggle_preview(cx))),
-                    ),
-            )
+            .when(args.zoom >= ROOM_FOR_BUTTONS, |sheet| {
+                sheet.child(
+                    v_flex()
+                        .w_full()
+                        .px(rems(0.5))
+                        .py(rems(0.375))
+                        .border_t_1()
+                        .border_color(palette.hairline)
+                        .child(
+                            Button::new("fleet-preview")
+                                .xsmall()
+                                .min_h(px(24.))
+                                .outline()
+                                .w_full()
+                                .label(if previewing {
+                                    "Clear preview"
+                                } else {
+                                    "Preview capacity"
+                                })
+                                .tooltip(if previewing {
+                                    "Clear the preview (Esc)"
+                                } else {
+                                    "Compare memory, CPU and disk only. No job starts (⌘P)."
+                                })
+                                .on_click(cx.listener(|host, _, _, cx| host.toggle_preview(cx))),
+                        ),
+                )
+            })
             .into_any_element()
     }
 

@@ -10,6 +10,23 @@ pub const GAP: f32 = 14.0;
 /// Cards keep this far from the top and left of the canvas.
 const EDGE: f32 = 16.0;
 
+pub const BUILD_WIDTH: f32 = 148.0;
+pub const BUILD_HEIGHT: f32 = 30.0;
+/// From one build to the next, with room for a branch between them.
+pub const BUILD_PITCH: f32 = BUILD_WIDTH + 22.0;
+/// Where a branch leaves the rail, ahead of its build.
+const BRANCH: f32 = 11.0;
+const RAIL_DROP: f32 = 12.0;
+/// Free space on either side of a rail. Two of these fit in the least gap between two cards.
+const RAIL_ROOM: f32 = 6.0;
+/// Space that leaves no doubt which cards a rail belongs to, worth a small detour.
+const ROOMY: f32 = 12.0;
+const DETOUR: f32 = 64.0;
+/// From a machine to where its rail turns.
+const TURN: f32 = 14.0;
+/// From the last card a rail passes to the first build.
+pub const LEAD: f32 = 44.0;
+
 fn touches(a: &CanvasRect, b: &CanvasRect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
@@ -55,4 +72,158 @@ pub fn nearest_room(wanted: CanvasRect, taken: &[CanvasRect], column: f32) -> Ca
         }
     }
     best.expect("some column is empty").1
+}
+
+/// The first free place at or below `wanted`, as the canvas draws a card dropped onto others.
+pub fn room_below(wanted: CanvasRect, taken: &[CanvasRect]) -> CanvasPoint {
+    let mut space = wanted;
+    while let Some(card) = taken
+        .iter()
+        .find(|card| touches(&grown(&space, GAP - 0.1), card))
+    {
+        space.y = card.bottom() + GAP;
+    }
+    CanvasPoint::new(space.x, space.y)
+}
+
+/// Where one machine's builds stand: in a row that starts next to the machine, on a rail that
+/// leads back to it. A build further along the row is further from the machine.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Row {
+    /// Where the rail turns off beside the machine.
+    turn: f32,
+    rail: f32,
+    first: f32,
+}
+
+impl Row {
+    pub fn place(&self, ix: usize) -> CanvasPoint {
+        CanvasPoint::new(
+            self.first + ix as f32 * BUILD_PITCH,
+            self.rail - RAIL_DROP - BUILD_HEIGHT,
+        )
+    }
+
+    /// The corners between the machine's port and a build standing at `x`.
+    pub fn corners(&self, x: f32) -> [CanvasPoint; 2] {
+        [
+            CanvasPoint::new(self.turn, self.rail),
+            CanvasPoint::new(x - BRANCH, self.rail),
+        ]
+    }
+
+    /// Everything the row covers: the way down from the port, the rail, and the builds.
+    pub fn footprint(&self, machine: &CanvasRect, count: usize) -> Vec<CanvasRect> {
+        let port = machine.center().y;
+        let last = self.first + count.max(1) as f32 * BUILD_PITCH - (BUILD_PITCH - BUILD_WIDTH);
+        vec![
+            CanvasRect::new(
+                self.turn - RAIL_ROOM,
+                port.min(self.rail),
+                RAIL_ROOM * 2.0,
+                (self.rail - port).abs(),
+            ),
+            CanvasRect::new(
+                self.turn,
+                self.rail - RAIL_ROOM,
+                last - self.turn,
+                RAIL_ROOM * 2.0,
+            ),
+            CanvasRect::new(
+                self.first - BRANCH - GAP,
+                self.place(0).y - GAP,
+                last - self.first + BRANCH + GAP * 2.0,
+                BUILD_HEIGHT + RAIL_DROP + GAP,
+            ),
+        ]
+    }
+
+    /// Whether the rail has to squeeze between two cards on its way.
+    fn is_tight(&self, taken: &[CanvasRect]) -> bool {
+        let rail = CanvasRect::new(
+            self.turn,
+            self.rail - ROOMY,
+            self.first - BRANCH - self.turn,
+            ROOMY * 2.0,
+        );
+        !is_free(&grown(&rail, -0.1), taken)
+    }
+
+    pub fn fits(&self, machine: &CanvasRect, count: usize, taken: &[CanvasRect]) -> bool {
+        self.turn == machine.right() + TURN
+            && self
+                .footprint(machine, count)
+                .iter()
+                .all(|space| is_free(&grown(space, -0.1), taken))
+    }
+
+    /// Room for `count` builds as near to `machine` as there is, clear of everything in `taken`.
+    /// Rows that start at `aligned` or further line up, which makes two machines' rows comparable.
+    pub fn find(machine: &CanvasRect, count: usize, aligned: f32, taken: &[CanvasRect]) -> Self {
+        let port = machine.center().y;
+        let turn = machine.right() + TURN;
+        let nearest = aligned.max(machine.right() + LEAD);
+        let mut rails = vec![port];
+        for card in taken {
+            rails.extend([
+                card.y - RAIL_ROOM,
+                card.bottom() + RAIL_ROOM,
+                card.y - ROOMY,
+                card.bottom() + ROOMY,
+                card.y - GAP,
+                card.bottom() + GAP + BUILD_HEIGHT + RAIL_DROP,
+            ]);
+        }
+        // Builds hang above their rail, so the top row still has to stay on the canvas.
+        rails.retain(|rail| *rail >= EDGE + BUILD_HEIGHT + RAIL_DROP);
+        let bottom = taken.iter().map(CanvasRect::bottom).fold(port, f32::max);
+        rails.push(bottom + GAP + BUILD_HEIGHT + RAIL_DROP);
+        rails.sort_by(|a, b| (a - port).abs().total_cmp(&(b - port).abs()));
+
+        let mut starts = vec![nearest];
+        starts.extend(
+            taken
+                .iter()
+                .map(|card| card.right() + LEAD)
+                .filter(|x| *x > nearest),
+        );
+        starts.sort_by(f32::total_cmp);
+        starts.dedup();
+        // Going sideways past a card is cheap, crossing to another height is not.
+        const SIDEWAYS: f32 = 0.1;
+        let mut best: Option<(f32, Self)> = None;
+        for rail in rails {
+            let height = (rail - port).abs();
+            if best.is_some_and(|(cost, _)| cost <= height) {
+                break;
+            }
+            for first in &starts {
+                let cost = height + (first - nearest) * SIDEWAYS;
+                if best.is_some_and(|(least, _)| least <= cost) {
+                    break;
+                }
+                let row = Self {
+                    turn,
+                    rail,
+                    first: *first,
+                };
+                if row.fits(machine, count, taken) {
+                    let cost = cost + if row.is_tight(taken) { DETOUR } else { 0.0 };
+                    if best.is_none_or(|(least, _)| cost < least) {
+                        best = Some((cost, row));
+                    }
+                    break;
+                }
+            }
+        }
+        // Reached only when a card covers the machine's own port. Below everything is still free.
+        best.map_or(
+            Self {
+                turn,
+                rail: bottom + GAP + BUILD_HEIGHT + RAIL_DROP,
+                first: nearest,
+            },
+            |(_, row)| row,
+        )
+    }
 }

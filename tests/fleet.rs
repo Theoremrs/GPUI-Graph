@@ -6,6 +6,8 @@
 
 #[path = "../src/app.rs"]
 mod app;
+#[path = "../src/builds.rs"]
+mod builds;
 #[path = "../src/cards.rs"]
 mod cards;
 #[allow(dead_code)]
@@ -26,7 +28,10 @@ mod live;
 mod look;
 #[path = "../src/pane.rs"]
 mod pane;
-#[allow(dead_code)]
+#[path = "../src/queues.rs"]
+mod queues;
+#[path = "../src/replay.rs"]
+mod replay;
 #[path = "../src/shelf.rs"]
 mod shelf;
 #[allow(dead_code)]
@@ -1311,3 +1316,6 @@ fn a_run_that_changes_machine_goes_to_stand_beside_it(cx: &mut TestAppContext) {
     let mini = after[&Subject::Machine(MINI.into())];
     assert!((after[&moved].center().y - mini.center().y).abs() < 120.0);
 }
+
+#[path = "cases/build_queue.rs"]
+mod build_queue;

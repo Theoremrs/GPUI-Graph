@@ -81,14 +81,14 @@ impl Journey {
     pub fn rest(&self, window: &mut Window, cx: &mut App) {
         window.render_frame(cx);
         for _ in 0..60 {
-            if !self.app.read(cx).is_gliding() {
+            if !self.app.read(cx).is_gliding(cx) {
                 break;
             }
             self.app
                 .update(cx, |app, cx| app.advance_camera(1.0 / 30.0, cx));
             window.render_frame(cx);
         }
-        assert!(!self.app.read(cx).is_gliding(), "the camera arrives");
+        assert!(!self.app.read(cx).is_gliding(cx), "the camera arrives");
         for _ in 0..3 {
             window.render_frame(cx);
         }

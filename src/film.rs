@@ -13,12 +13,14 @@ use gpui_kit::component::{ActiveTheme as _, StyledExt as _, ThemeMode, h_flex, v
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, HeadlessAppContext,
-    IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Render, Styled as _, Window,
-    WindowBounds, WindowOptions, canvas, div, point, px, size,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Render, SharedString, Styled as _,
+    Window, WindowBounds, WindowOptions, canvas, div, point, px, size,
 };
 
 use crate::app::{FleetApp, bind_keys};
+use crate::builds::{Build, BuildQueue, BuildState, Hold};
 use crate::fixture;
+use crate::host::Subject;
 use crate::look::{ThinIcons, set_theme, typeface_is_installed};
 use crate::story::{Act, Beat, Journey, script};
 use crate::telemetry::Fleet;
@@ -264,6 +266,84 @@ pub fn capture_stills(out_dir: &Path, viewport: (f32, f32), theme: ThemeMode) {
     }
 }
 
+/// Build queues as they are found: one, all of them, far too many, and one that changes.
+pub fn capture_queues(out_dir: &Path, viewport: (f32, f32), theme: ThemeMode) {
+    std::fs::create_dir_all(out_dir).expect("create the stills folder");
+    let save = |studio: &mut Studio, name: &str| studio.save(&out_dir.join(name));
+    let settle = |studio: &mut Studio| studio.with(|journey, window, cx| journey.rest(window, cx));
+    let toggle = |studio: &mut Studio, machine: &str| {
+        studio.with(|journey, _, cx| {
+            let host = journey.app.read(cx).host().clone();
+            host.update(cx, |host, cx| host.toggle_queue(machine, cx));
+        });
+        settle(studio);
+    };
+
+    let sample = fixture::fleet();
+    let mut studio = Studio::open(&sample, viewport, theme, false);
+    settle(&mut studio);
+    studio.with(|journey, window, cx| {
+        let host = journey.app.read(cx).host().read(cx);
+        let mini = Subject::Machine(fixture::MINI.into());
+        let card = host.placement_of(mini).expect("on the canvas");
+        let frame = SharedString::from(format!("gwb-node-frame-{}", card.as_str()));
+        window.right_click(frame, cx);
+    });
+    save(&mut studio, "01-menu.png");
+    studio.with(|_, window, cx| window.press("escape", cx));
+    toggle(&mut studio, fixture::MINI);
+    save(&mut studio, "02-one-queue.png");
+    for machine in sample.machines.iter().filter(|m| m.id != fixture::MINI) {
+        toggle(&mut studio, &machine.id);
+    }
+    save(&mut studio, "03-every-queue.png");
+
+    let mut messy = sample;
+    for (machine, count) in messy.machines.iter().zip([50, 20, 5, 1, 0]) {
+        let builds = (0..count)
+            .map(|ix| Build {
+                id: format!("{}-{ix}", machine.id),
+                name: ["Search engine", "Gateway", "Handbook", "Site"][ix % 4].into(),
+                state: match ix % 9 {
+                    0 if ix == 0 => BuildState::Compiling,
+                    5 => BuildState::Held(Hold::Disk),
+                    _ => BuildState::Waiting,
+                },
+            })
+            .collect();
+        let queue = BuildQueue::Known {
+            builds,
+            current: machine.is_online(),
+        };
+        messy.builds.insert(machine.id.clone(), queue);
+    }
+    let mut studio = Studio::open(&messy, viewport, theme, false);
+    settle(&mut studio);
+    for machine in &messy.machines {
+        toggle(&mut studio, &machine.id);
+    }
+    save(&mut studio, "04-uneven-queues.png");
+    studio.with(|_, window, cx| window.press("cmd-0", cx));
+    settle(&mut studio);
+    save(&mut studio, "05-everything-at-once.png");
+
+    let recorded = crate::replay::parse(include_str!("../tests/fixtures/full-disk.json"))
+        .expect("the recorded example is readable");
+    let mut studio = Studio::open(&recorded[0], viewport, theme, false);
+    settle(&mut studio);
+    toggle(&mut studio, "mini");
+    toggle(&mut studio, "ovh-1");
+    for (ix, fleet) in recorded.iter().enumerate() {
+        let fleet = fleet.clone();
+        studio.with(|journey, _, cx| {
+            let host = journey.app.read(cx).host().clone();
+            host.update(cx, |host, cx| host.refresh(fleet, cx));
+        });
+        settle(&mut studio);
+        save(&mut studio, &format!("06-full-disk-{}.png", ix + 1));
+    }
+}
+
 /// Record the walkthrough as one continuous H.264 video.
 pub fn record(out_file: &Path, theme: ThemeMode) {
     let mut film = Film {
@@ -349,7 +429,7 @@ impl Film {
         self.studio.with(|_, window, cx| window.render_frame(cx));
         while self
             .studio
-            .with(|journey, _, cx| journey.app.read(cx).is_gliding())
+            .with(|journey, _, cx| journey.app.read(cx).is_gliding(cx))
         {
             self.studio.with(|journey, _, cx| {
                 journey

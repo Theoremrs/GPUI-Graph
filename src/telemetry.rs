@@ -6,6 +6,10 @@
 //! `src/health.ts` and `src/merge.ts`): a CPU figure estimated from load average never sets health,
 //! and free memory is never shown or judged as available memory.
 
+use std::collections::BTreeMap;
+
+use crate::builds::BuildQueue;
+
 /// A reading older than this describes the past, so nothing is concluded from it.
 pub const FRESH_FOR_S: u32 = 60;
 
@@ -483,6 +487,8 @@ pub struct Fleet {
     pub machines: Vec<Machine>,
     pub runs: Vec<Run>,
     pub queue: Vec<Job>,
+    /// By machine. One that is missing here has never reported a queue.
+    pub builds: BTreeMap<String, BuildQueue>,
 }
 
 impl Fleet {
@@ -492,6 +498,11 @@ impl Fleet {
 
     pub fn run(&self, id: &str) -> Option<&Run> {
         self.runs.iter().find(|run| run.id == id)
+    }
+
+    pub fn builds_on(&self, machine: &str) -> &BuildQueue {
+        const NOTHING: &BuildQueue = &BuildQueue::Unavailable;
+        self.builds.get(machine).unwrap_or(NOTHING)
     }
 
     pub fn runs_on<'a>(&'a self, machine: &str) -> impl Iterator<Item = &'a Run> {
