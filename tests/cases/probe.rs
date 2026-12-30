@@ -134,15 +134,23 @@ fn mac_probe_uses_start_time_and_whole_second_clock_fallback() {
 }
 
 #[test]
-fn claude_session_metadata_must_be_dated_at_or_after_the_process_started() {
+fn claude_session_metadata_must_be_newer_than_the_process_start_window() {
     let home = tempfile::tempdir().unwrap();
     let sessions = home.path().join(".claude/sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     let index = sessions.join("20.json");
-    for (mocks, birth) in [(LINUX_MOCKS, 1_001_110_u64), (MAC_MOCKS, 1_798_599_846_000)] {
+    for (mocks, birth, uncertainty) in [
+        (LINUX_MOCKS, 1_001_110_u64, 1010),
+        (MAC_MOCKS, 1_798_599_846_000, 1000),
+    ] {
         let mocks = mocks.replace("codex", "claude");
-        for (timestamp, accepted) in [(Some(birth - 1), false), (None, false), (Some(birth), true)]
-        {
+        for (timestamp, accepted) in [
+            (Some(birth - 1), false),
+            (None, false),
+            (Some(birth + 100), false),
+            (Some(birth + uncertainty - 1), false),
+            (Some(birth + uncertainty), true),
+        ] {
             let updated = timestamp.map_or_else(String::new, |ms| format!(",\"updatedAt\": {ms}"));
             let contents = format!(r#"{{"name": "Current title", "status": "working"{updated}}}"#);
             std::fs::write(&index, contents).unwrap();

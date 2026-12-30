@@ -41,7 +41,7 @@ cargo run --locked -- --discover > local/discovered.json
 - CPU, available memory, cores and free disk space on Linux and macOS.
 - Agent processes and the combined resource use of their descendants. Resident memory may double-count shared pages. CPU usage is measured over the sampling interval. The probe uses the process start time along with its ID to distinguish replacements. On macOS this time has one-second precision.
 - Working folders, branches and the busiest child process when available.
-- Claude Code session names, activity and status when its session index has an update time that matches the lifetime of the process.
+- Claude Code session names, activity and status once the session index records an update past the process start time and its one-second margin of uncertainty.
 - The machine's [build queue](#build-queues) when it runs Theorem's build scheduler.
 
 The probe does not return full command lines. The login and process namespace determine which sessions are visible. Folder names, branch names, session titles, hosts and screenshots may still reveal private work. Keep these files outside version control.

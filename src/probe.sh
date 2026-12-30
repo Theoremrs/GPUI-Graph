@@ -118,6 +118,8 @@ agents=$(printf '%s\n--\n%s\n' "$before" "$after" | awk -v os="$os" -v first="$b
     } }')
 
 text_in() { printf '%s\n' "$session" | sed -nE 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p'; }
+# Both the Linux boot timestamp and macOS lstart are only precise to the second.
+# Ignore updates inside the uncertainty window, including the Linux start tick.
 session_is_current() {
   case "$started" in
     linux:*)
@@ -128,7 +130,7 @@ session_is_current() {
     mac:*)
       birth=$(date -j -f '%Y-%b-%dT%H:%M:%S' "${started#mac:}" +%s 2>/dev/null) || return 1
       awk -v seen="$1" -v birth="$birth" '
-        BEGIN { exit !(birth ~ /^[0-9]+$/ && seen ~ /^[0-9]+$/ && seen >= birth * 1000) }';;
+        BEGIN { exit !(birth ~ /^[0-9]+$/ && seen ~ /^[0-9]+$/ && seen >= (birth + 1) * 1000) }';;
     *) return 1;;
   esac
 }
