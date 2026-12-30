@@ -169,7 +169,10 @@ impl NodeHandle {
         self.record(key, false)
     }
 
-    pub(crate) fn socket_anchor(&self, key: PortKey) -> impl IntoElement + use<> {
+    /// Mark the element this is added to as a socket for `key` that the presenter draws itself.
+    /// Wires end at its outer side, and halfway down. That side belongs on the edge of the node or
+    /// beyond it, because no wire can leave from inside its own node. [`crate::socket`] is the ready-made one.
+    pub fn socket_anchor(&self, key: PortKey) -> impl IntoElement + use<> {
         self.record(key, true)
     }
 

@@ -26,6 +26,8 @@ mod live;
 #[allow(dead_code)]
 #[path = "../src/look.rs"]
 mod look;
+#[path = "../src/machine.rs"]
+mod machine;
 #[path = "../src/pane.rs"]
 mod pane;
 #[path = "../src/queues.rs"]
@@ -1324,3 +1326,5 @@ fn a_run_that_changes_machine_goes_to_stand_beside_it(cx: &mut TestAppContext) {
 mod build_queue;
 #[path = "cases/canvas.rs"]
 mod canvas;
+#[path = "cases/machines.rs"]
+mod machines;

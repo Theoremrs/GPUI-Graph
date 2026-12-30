@@ -996,6 +996,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             .chrome
             .focusable_nodes
             .then(|| self.node_focus_handle(&pid, window, cx));
+        let ringed = !self.host.read(cx).shows_own_focus(&pid, cx);
         let (ring, surface) = (cx.theme().blue, self.surface_color(cx));
         let band = |color, spread| BoxShadow {
             color,
@@ -1044,9 +1045,11 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                             .map_or(px(12.0), |r| window.rem_size() * r)
                             * zoom,
                     )
-                    .focus_visible(move |style| {
-                        // A thin ring set off from the outline, which already shows selection.
-                        style.shadow(vec![band(ring, 5.0), band(surface, 3.0)])
+                    .when(ringed, |node| {
+                        node.focus_visible(move |style| {
+                            // A thin ring set off from the outline, which already shows selection.
+                            style.shadow(vec![band(ring, 5.0), band(surface, 3.0)])
+                        })
                     })
             })
             .absolute()

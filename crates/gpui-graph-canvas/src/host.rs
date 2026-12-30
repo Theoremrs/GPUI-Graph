@@ -174,6 +174,12 @@ pub trait GraphCanvasHost: Sized + 'static {
         CanvasPoint::new(0.0, 0.0)
     }
 
+    /// Whether a node already shows by itself that it is selected, which is where the keyboard is. It
+    /// then gets no ring around it.
+    fn shows_own_focus(&self, _: &PlacementId, _: &App) -> bool {
+        false
+    }
+
     /// The menu a secondary click or Shift-F10 opens on a node. The node is selected first.
     fn node_menu(&self, _placement_id: &PlacementId, _cx: &App) -> Option<NodeMenu> {
         None

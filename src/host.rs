@@ -18,18 +18,18 @@ use gpui_graph_canvas::{
 use gpui_kit::assets::IconName;
 use gpui_kit::{AnyElement, App, Context, Hsla, Window};
 
-use crate::app::{FitFleet, ToggleBuildQueue};
+use crate::app::{FitFleet, OpenMachine, ToggleBuildQueue};
 use crate::builds::BuildQueue;
-use crate::cards::{
-    MACHINE_HEIGHT, MACHINE_WIDTH, NEXT_JOB_PORT, OFFLINE_HEIGHT, QUEUE_HEIGHT, QUEUE_WIDTH,
-    RUN_HEIGHT, RUN_WIDTH, queue_height,
-};
+use crate::cards::{NEXT_JOB_PORT, QUEUE_HEIGHT, QUEUE_WIDTH, RUN_HEIGHT, RUN_WIDTH, queue_height};
 use crate::history::{BRANCHES, Branch, Checkout, History};
 use crate::look::{level_color, strained};
+use crate::machine;
 use crate::queues::Queues;
 use crate::settings::{self, OpenSettings};
 use crate::shelf::{BUILD_HEIGHT, BUILD_WIDTH, LEAD, beside_others, nearest_room};
-use crate::telemetry::{Fleet, Job, Level, Machine, Origin, Run, RunState, Strain, best_place};
+use crate::telemetry::{
+    Fleet, Job, Kind, Level, Machine, Origin, Run, RunState, Strain, best_place,
+};
 
 const QUEUE_ID: &str = "queue";
 /// Far beyond what can be told apart, and within what one canvas holds next to the machines.
@@ -38,12 +38,15 @@ pub const MOST_MACHINES: usize = 500;
 /// Clear of the margin the graph keeps around its origin, so no card is moved.
 const ORIGIN: f32 = 48.0;
 const QUEUE_GAP: f32 = 124.0;
-const RUN_GAP: f32 = 60.0;
+const RUN_GAP: f32 = 72.0;
 const MACHINES_X: f32 = ORIGIN + QUEUE_WIDTH + QUEUE_GAP;
-const RUNS_X: f32 = MACHINES_X + MACHINE_WIDTH + RUN_GAP;
+const MACHINES_MIDDLE: f32 = MACHINES_X + machine::COLUMN_WIDTH * 0.5;
+/// From the middle of a machine to its runs.
+const TO_RUNS: f32 = machine::COLUMN_WIDTH * 0.5 + RUN_GAP;
+const RUNS_X: f32 = MACHINES_MIDDLE + TO_RUNS;
 /// From one column of runs to the next, when a machine has more than fit beside it.
 const COLUMN: f32 = RUN_WIDTH + RUN_GAP;
-const ROW_GAP: f32 = 16.0;
+const ROW_GAP: f32 = 20.0;
 /// Space between runs on the same machine, the least the graph allows between any two cards.
 pub const RUN_ROW_GAP: f32 = 14.0;
 
@@ -94,14 +97,6 @@ struct Wire {
     corners: Vec<CanvasPoint>,
 }
 
-fn machine_height(machine: &Machine) -> f32 {
-    if machine.is_online() {
-        MACHINE_HEIGHT
-    } else {
-        OFFLINE_HEIGHT
-    }
-}
-
 type Lights = Arc<RwLock<BTreeMap<ConnectionId, Wire>>>;
 
 pub struct FleetHost {
@@ -131,6 +126,10 @@ pub struct FleetHost {
     /// The canvas with the open build queues on it, while there are any.
     drawing: Option<CanvasRecord>,
     lights: Lights,
+    /// The machine under the pointer.
+    pointed_at: Option<String>,
+    /// How far each machine is drawn in graphite, for the ones that are at all.
+    fills: BTreeMap<String, f32>,
     /// Counts everything but moves.
     looks: u64,
 }
@@ -163,6 +162,8 @@ impl FleetHost {
             queue_in_hand: None,
             drawing: None,
             lights: Lights::default(),
+            pointed_at: None,
+            fills: BTreeMap::new(),
             looks: 0,
         };
         host.fleet.runs.truncate(MOST_RUNS);
@@ -222,7 +223,7 @@ impl FleetHost {
                 .machines
                 .iter()
                 .zip(&self.fleet.machines)
-                .any(|(a, b)| a.id != b.id || a.is_online() != b.is_online() || a.name != b.name)
+                .any(|(a, b)| a.id != b.id || a.kind != b.kind || a.name != b.name)
             || fleet
                 .runs
                 .iter()
@@ -253,6 +254,12 @@ impl FleetHost {
 
         let previewed = self.preview.as_ref().map(|preview| preview.job.id.clone());
         self.clear_preview();
+        let kinds: BTreeMap<String, Kind> = self
+            .fleet
+            .machines
+            .iter()
+            .map(|machine| (machine.id.clone(), machine.kind))
+            .collect();
         // Held by its machine, in case the build itself is gone afterwards.
         let chosen_build = self
             .selected
@@ -261,6 +268,10 @@ impl FleetHost {
         self.fleet = fleet;
         self.fleet.runs.truncate(MOST_RUNS);
         self.judge();
+        self.pointed_at = self
+            .pointed_at
+            .take()
+            .filter(|id| self.fleet.machine(id).is_some());
         let waits = |id: &String| self.fleet.queue.iter().any(|job| job.id == *id);
         self.chosen_job = self.chosen_job.take().filter(waits);
         let previewed = previewed.filter(waits);
@@ -315,7 +326,7 @@ impl FleetHost {
             if starting {
                 self.arrange_afresh();
             } else {
-                self.make_room(&rehomed);
+                self.make_room(&rehomed, &kinds);
             }
         }
         self.arrange_queues();
@@ -344,12 +355,13 @@ impl FleetHost {
             .first()
             .and_then(|job| best_place(&fleet.machines, job));
         for machine in &fleet.machines {
-            let port = machine_height(machine) * 0.5;
+            let port = machine::port(machine.kind);
             let runs: Vec<&Run> = fleet.runs_on(&machine.id).collect();
             let block = (runs.len() as f32 * (RUN_HEIGHT + RUN_ROW_GAP) - RUN_ROW_GAP).max(0.0);
             // More runs than fit beside one machine push it down, clear of the runs above.
             top += (runs_below - (top + port - block * 0.5)).max(0.0);
-            self.place_machine(machine, CanvasPoint::new(MACHINES_X, top));
+            let middle = CanvasPoint::new(MACHINES_MIDDLE, top + port);
+            self.place_machine(machine, machine::around(machine.kind, middle));
             if best.is_some_and(|best| best.id == machine.id) {
                 queue_y = top + port - NEXT_JOB_PORT;
             }
@@ -361,8 +373,7 @@ impl FleetHost {
             if block > 0.0 {
                 runs_below = run_y;
             }
-            // Room for the whole card, so that a machine can come back without pushing others.
-            top += MACHINE_HEIGHT + ROW_GAP;
+            top += machine::size(machine.kind).height + ROW_GAP;
         }
         if self
             .placement_of(Subject::Queue)
@@ -380,19 +391,31 @@ impl FleetHost {
     }
 
     /// Find room for what is new. Every card that is already there stays exactly where it is.
-    /// `rehomed` are runs that now live on another machine, which go to stand beside it.
-    fn make_room(&mut self, rehomed: &BTreeSet<String>) {
+    /// `rehomed` are runs that now live on another machine, which go to stand beside it. `kinds` is
+    /// what each machine was until now: another device takes its place around the same jacks.
+    fn make_room(&mut self, rehomed: &BTreeSet<String>, kinds: &BTreeMap<String, Kind>) {
         let fleet = self.fleet.clone();
         for machine in &fleet.machines {
-            let known = self.position_of(Subject::Machine(machine.id.clone()));
+            let known =
+                self.position_of(Subject::Machine(machine.id.clone()))
+                    .map(|at| match kinds.get(&machine.id) {
+                        Some(was) if *was != machine.kind => {
+                            machine::around(machine.kind, machine::middle(*was, at))
+                        }
+                        _ => at,
+                    });
             let position = known.unwrap_or_else(|| {
                 let below = fleet
                     .machines
                     .iter()
-                    .filter_map(|other| self.position_of(Subject::Machine(other.id.clone())))
-                    .map(|at| at.y + MACHINE_HEIGHT + ROW_GAP)
+                    .filter_map(|other| {
+                        let at = self.position_of(Subject::Machine(other.id.clone()))?;
+                        Some(machine::space(other.kind, at).bottom() + ROW_GAP)
+                    })
                     .fold(ORIGIN, f32::max);
-                let wanted = CanvasRect::new(MACHINES_X, below, MACHINE_WIDTH, MACHINE_HEIGHT);
+                let size = machine::size(machine.kind);
+                let x = MACHINES_MIDDLE - size.width * 0.5;
+                let wanted = CanvasRect::new(x, below, size.width, size.height);
                 nearest_room(wanted, &self.occupied(None), COLUMN)
             });
             self.place_machine(machine, position);
@@ -410,12 +433,11 @@ impl FleetHost {
     }
 
     fn room_beside_machine(&self, run: &Run, subject: &Subject) -> CanvasPoint {
-        let machine = self.fleet.machine(&run.machine);
         let at = self
             .position_of(Subject::Machine(run.machine.clone()))
             .unwrap_or_default();
-        let x = at.x + MACHINE_WIDTH + RUN_GAP;
-        let port = machine.map_or(MACHINE_HEIGHT, machine_height) * 0.5;
+        let middle = machine::middle(self.kind_of(&run.machine), at);
+        let x = middle.x + TO_RUNS;
         // Below the runs already there, or level with the machine when it is the first.
         let others: BTreeSet<&str> = self
             .fleet
@@ -435,7 +457,7 @@ impl FleetHost {
             .filter(|other| (other.x - x).abs() < 1.0)
             .map(|other| other.y + RUN_HEIGHT + RUN_ROW_GAP)
             .reduce(f32::max);
-        let y = below.unwrap_or(at.y + port - RUN_HEIGHT * 0.5);
+        let y = below.unwrap_or(middle.y - RUN_HEIGHT * 0.5);
         nearest_room(
             CanvasRect::new(x, y, RUN_WIDTH, RUN_HEIGHT),
             &self.occupied(Some(subject)),
@@ -454,18 +476,24 @@ impl FleetHost {
             })
             .chain(
                 self.queues
-                    .footprints(|machine| self.space_of_machine(machine)),
+                    .footprints(|machine| self.reach_of_machine(machine)),
             )
             .collect()
     }
 
-    fn space_of_machine(&self, machine: &str) -> Option<CanvasRect> {
-        let subject = Subject::Machine(machine.into());
-        let at = self.position_of(subject.clone())?;
-        let mut space = self.space_of(&subject, at);
-        // Its port is halfway down the card as it is drawn now.
-        space.height = machine_height(self.fleet.machine(machine)?);
-        Some(space)
+    fn kind_of(&self, machine: &str) -> Kind {
+        self.fleet
+            .machine(machine)
+            .map_or(Kind::Server, |machine| machine.kind)
+    }
+
+    /// Where a queue leaves a machine: from jack to jack, and halfway down is where they are.
+    fn reach_of_machine(&self, machine: &str) -> Option<CanvasRect> {
+        let at = self.position_of(Subject::Machine(machine.into()))?;
+        let kind = self.fleet.machine(machine)?.kind;
+        let mut reach = machine::space(kind, at);
+        reach.height = machine::port(kind) * 2.0;
+        Some(reach)
     }
 
     /// Give every open queue the builds it has now, and room that is still free.
@@ -484,7 +512,7 @@ impl FleetHost {
         queues.arrange(
             &self.fleet.builds,
             |machine| {
-                let space = self.space_of_machine(machine)?;
+                let space = self.reach_of_machine(machine)?;
                 // Rows of machines that stand in their column start level, past the runs.
                 let aligned = if space.right() <= RUNS_X {
                     RUNS_X + RUN_WIDTH + LEAD
@@ -560,27 +588,84 @@ impl FleetHost {
     pub fn queues_span(&self, most: usize) -> Option<CanvasRect> {
         self.queues
             .machines()
-            .filter_map(|machine| self.space_of_machine(machine))
+            .filter_map(|machine| {
+                let subject = Subject::Machine(machine.into());
+                let at = self.position_of(subject.clone())?;
+                Some(self.space_of(&subject, at))
+            })
             .chain(self.queues.heads(most))
             .reduce(|a, b| a.union(&b))
     }
 
     pub fn is_moving(&self) -> bool {
+        let wanted = self.filled();
         self.queues.is_moving()
+            || self.fills.keys().any(|id| !wanted.contains(id.as_str()))
+            || wanted.iter().any(|id| self.fill_of(id) < 1.0)
     }
 
-    pub fn advance(&mut self, seconds: f32, cx: &mut Context<Self>) {
-        if self.queues.is_moving() {
-            self.queues.advance(seconds);
-            self.relight();
+    pub fn point_at(&mut self, machine: &str, inside: bool, cx: &mut Context<Self>) {
+        let pointed_at = if inside {
+            Some(machine.to_owned())
+        } else {
+            // The next machine may have been reached before this one was left.
+            self.pointed_at.clone().filter(|other| other != machine)
+        };
+        if pointed_at != self.pointed_at {
+            self.pointed_at = pointed_at;
             cx.notify();
         }
     }
 
-    /// Machines keep room for their whole card, also while it is reduced to one line.
+    /// The machines that are drawn in graphite: pointed at, chosen, with the queue in hand, or best
+    /// for the job that is previewed.
+    fn filled(&self) -> BTreeSet<&str> {
+        let chosen = match self.selected.as_ref().and_then(|id| self.subjects.get(id)) {
+            Some(Subject::Machine(id)) => Some(id.as_str()),
+            _ => None,
+        };
+        let best = self.preview.as_ref().and_then(|p| p.machine.as_deref());
+        [
+            self.pointed_at.as_deref(),
+            chosen,
+            self.queue_in_hand(),
+            best,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|id| self.fleet.machine(id).is_some())
+        .collect()
+    }
+
+    pub fn fill_of(&self, machine: &str) -> f32 {
+        self.fills.get(machine).copied().unwrap_or(0.0)
+    }
+
+    pub fn advance(&mut self, seconds: f32, cx: &mut Context<Self>) {
+        if !self.is_moving() {
+            return;
+        }
+        let wanted: BTreeSet<String> = self.filled().into_iter().map(str::to_owned).collect();
+        for id in &wanted {
+            let fill = self.fills.entry(id.clone()).or_default();
+            *fill = machine::fade(*fill, 1.0, seconds);
+        }
+        self.fills.retain(|id, fill| {
+            if !wanted.contains(id) {
+                *fill = machine::fade(*fill, 0.0, seconds);
+            }
+            *fill > 0.0
+        });
+        if self.queues.is_moving() {
+            self.queues.advance(seconds);
+            self.relight();
+        }
+        cx.notify();
+    }
+
     fn space_of(&self, subject: &Subject, at: CanvasPoint) -> CanvasRect {
         let (width, height) = match subject {
-            Subject::Machine(_) => (MACHINE_WIDTH, MACHINE_HEIGHT),
+            Subject::Machine(id) => return machine::space(self.kind_of(id), at),
             Subject::Run(_) => (RUN_WIDTH, RUN_HEIGHT),
             Subject::Queue => (QUEUE_WIDTH, queue_height(self.fleet.queue.len())),
             Subject::Build(..) => (BUILD_WIDTH, BUILD_HEIGHT),
@@ -1154,7 +1239,7 @@ impl GraphCanvasHost for FleetHost {
         }
         let (width, height) = match self.subject(&placement.placement_id)? {
             Subject::Queue => (QUEUE_WIDTH, QUEUE_HEIGHT),
-            Subject::Machine(id) => (MACHINE_WIDTH, machine_height(self.fleet.machine(&id)?)),
+            Subject::Machine(id) => return Some(machine::size(self.kind_of(&id))),
             Subject::Run(_) => (RUN_WIDTH, RUN_HEIGHT),
             Subject::Build(..) => (BUILD_WIDTH, BUILD_HEIGHT),
         };
@@ -1202,7 +1287,7 @@ impl GraphCanvasHost for FleetHost {
             Some(Subject::Machine(id)) if self.queues.is_open(&id) => Some(id),
             _ => None,
         };
-        let from = with_queue.as_ref().and_then(|id| self.space_of_machine(id));
+        let from = with_queue.as_ref().and_then(|id| self.reach_of_machine(id));
         // Only the drawing moves. A rejected move leaves the card where it was.
         if self
             .owner
@@ -1211,7 +1296,7 @@ impl GraphCanvasHost for FleetHost {
         {
             self.moved.insert(placement_id.clone());
             if let Some(id) = with_queue
-                && let (Some(from), Some(to)) = (from, self.space_of_machine(&id))
+                && let (Some(from), Some(to)) = (from, self.reach_of_machine(&id))
             {
                 self.queues.carry(&id, &from, &to);
             }
@@ -1257,6 +1342,11 @@ impl GraphCanvasHost for FleetHost {
         self.queues.offset(placement_id)
     }
 
+    /// A chosen machine is drawn in graphite, with its name marked.
+    fn shows_own_focus(&self, placement_id: &PlacementId, _: &App) -> bool {
+        !self.in_history && matches!(self.subject(placement_id), Some(Subject::Machine(_)))
+    }
+
     fn node_menu(&self, placement_id: &PlacementId, _: &App) -> Option<NodeMenu> {
         let Subject::Machine(id) = self.subject(placement_id)? else {
             return None;
@@ -1271,6 +1361,7 @@ impl GraphCanvasHost for FleetHost {
         };
         Some(Rc::new(move |menu, _, _| {
             menu.menu_with_icon(does, IconName::Hammer, Box::new(ToggleBuildQueue))
+                .menu_with_icon("Open Machine", IconName::PanelRight, Box::new(OpenMachine))
         }))
     }
 
@@ -1290,10 +1381,10 @@ impl GraphCanvasHost for FleetHost {
     fn render_host_node(
         &mut self,
         args: &HostNodeRenderArgs<'_>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.card(args, cx)
+        self.card(args, window.scale_factor(), cx)
     }
 }
 

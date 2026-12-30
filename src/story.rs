@@ -4,14 +4,15 @@
 //! exactly the interaction that was checked. Give every act its own window update: a control's
 //! events reach their subscribers only once the update that dispatched the input has finished.
 
-use gpui_graph::{PlacementId, RelationshipKind, ViewportTransform, WireSegment};
+use gpui_graph::{CanvasRect, PlacementId, RelationshipKind, ViewportTransform, WireSegment};
 use gpui_graph_canvas::GraphCanvasHost as _;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{App, Entity, MouseButton, Pixels, Point, Window, point, px};
 
 use crate::app::FleetApp;
 use crate::fixture::{BUILD, INDEX_RUN, MINI, RIG};
-use crate::host::{Subject, View};
+use crate::host::{FleetHost, Subject, View};
+use crate::machine;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Act {
@@ -115,12 +116,24 @@ impl Journey {
     }
 }
 
+/// How far below the top of a card its wires arrive.
+fn port_of(host: &FleetHost, id: &PlacementId, card: &CanvasRect, zoom: f32) -> f32 {
+    match host.subject(id) {
+        Some(Subject::Machine(machine)) if host.history().is_none() => host
+            .fleet
+            .machine(&machine)
+            .map_or(card.height * 0.5, |m| machine::port(m.kind) * zoom),
+        _ => card.height * 0.5,
+    }
+}
+
 /// Wires attach to measured ports, run at right angles, and stay out of every other card.
 pub fn assert_geometry(app: &Entity<FleetApp>, cx: &App) {
     let canvas = app.read(cx).canvas().read(cx);
     let nodes = canvas.node_bounds();
     let wires = canvas.resolved_wires();
     let host = app.read(cx).host().read(cx);
+    let zoom = canvas.transform().zoom;
     let expected = host.connections().len();
     assert_eq!(wires.len(), expected, "every connection is drawn");
     assert!(canvas.unresolved_links().is_empty());
@@ -128,17 +141,17 @@ pub fn assert_geometry(app: &Entity<FleetApp>, cx: &App) {
         assert!(wire.ports_measured, "{:?} uses real ports", wire.to);
         assert!(!wire.has_arrow(), "Fleet connections end in sockets");
         assert!(wire.label.is_none(), "no labels on Fleet connections");
-        // The queue port belongs to the next job. Machine and run ports belong
+        // The queue port belongs to the next job, a machine's are its jacks, and any other belongs
         // to the whole card. Allow for rounding during zoom and device snapping.
         for (port, point) in [(&wire.from, wire.route.start), (&wire.to, wire.route.end())] {
             if host.subject(&port.placement_id) == Some(Subject::Queue) {
                 continue;
             }
             let card = &nodes[&port.placement_id];
-            let center = card.y + card.height * 0.5;
+            let center = card.y + port_of(host, &port.placement_id, card, zoom);
             assert!(
                 (point.y - center).abs() <= 1.5,
-                "{port:?} at {} should meet the card midpoint {center}",
+                "{port:?} at {} should meet its port at {center}",
                 point.y
             );
         }
@@ -155,7 +168,14 @@ pub fn assert_geometry(app: &Entity<FleetApp>, cx: &App) {
         }
         for (placement_id, rect) in &nodes {
             if *placement_id != wire.from.placement_id && *placement_id != wire.to.placement_id {
-                assert!(!wire.route.enters(rect), "{:?} crosses a card", wire.to);
+                assert!(
+                    !wire.route.enters(rect),
+                    "{:?} to {:?} crosses {:?} at {rect:?}: {:?}",
+                    host.subject(&wire.from.placement_id),
+                    host.subject(&wire.to.placement_id),
+                    host.subject(placement_id),
+                    wire.route
+                );
             }
         }
     }
@@ -200,7 +220,7 @@ pub fn script() -> Vec<Beat> {
                         "the whole fleet is in view"
                     );
                 }
-                // Even stacks should straddle their machine's middle just as an odd
+                // Even stacks should straddle their machine's jack just as an odd
                 // stack puts its middle run there. Only check the initial arrangement.
                 let cards = app.canvas().read(cx).node_bounds();
                 for machine in &host.fleet.machines {
@@ -211,7 +231,8 @@ pub fn script() -> Vec<Beat> {
                     let top = cards[&journey.placement(Subject::Run(first.id.clone()), cx)].y;
                     let bottom =
                         cards[&journey.placement(Subject::Run(last.id.clone()), cx)].bottom();
-                    let offset = (top + bottom - card.y - card.bottom()) * 0.5;
+                    let zoom = app.canvas().read(cx).transform().zoom;
+                    let offset = (top + bottom) * 0.5 - card.y - machine::port(machine.kind) * zoom;
                     assert!(
                         offset.abs() <= 1.5,
                         "{} runs off centre by {offset}",
@@ -370,8 +391,8 @@ pub fn script() -> Vec<Beat> {
                     .collect();
                 assert_eq!(simulated.len(), 1, "one simulated wire");
                 assert_eq!(host.fleet, crate::fixture::fleet(), "no reading changed");
-                window.find("fleet-fit-mac-mini").bounds();
-                window.find("fleet-fit-build-server").bounds();
+                window.find("fleet-note-mac-mini").bounds();
+                window.find("fleet-note-build-server").bounds();
             },
         },
         Beat {

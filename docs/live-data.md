@@ -25,6 +25,8 @@ Each machine needs a unique name. Edit the list to include the machines you want
 }
 ```
 
+`kind` picks the drawing: `laptop`, `desktop`, `server`, `runner` (a single board) or `rig` (a workstation with a screen). The drawing is an illustration, not a reading.
+
 The login needs a known host key and noninteractive authentication. Fleet sends [a shell script](../src/probe.sh) to the machine’s own `sh` about every 15 seconds. Each machine answers independently. The script reads system counters and process information and prints its report without installing a service.
 
 If you use Tailscale, you can generate a candidate list. Review the host names and logins and remove any machines you do not intend to query before using `--connect`.

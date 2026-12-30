@@ -99,3 +99,15 @@ Times are wall-clock **microseconds** for 201 samples after 20 warmups, on the m
 This is the last of five runs, when the machine was quietest. In a busy one the 999-card sweep had a median of 2.89 ms and a p99 of 6.66 ms.
 
 The synthetic rows have few local obstructions. Dense clusters can cost more. A full sweep still scans all cards per wire. The single-wire case isolates the cost of a changed connection and does not assume Fleet redraws just one wire. These measurements exclude port measurement, lane assignment, layout, painting, input and presentation. They cannot predict frame rate.
+
+## Drawn machines
+
+Fleet draws each machine as an image of the device. Drawing the sample fleet on the CPU, without the GPU, in millions of cycles per frame (median of five interleaved runs, release build, GPUI Fast 0.1.24):
+
+| Frame | Cards | Drawings |
+| --- | ---: | ---: |
+| Nothing moved | 4.5 | 6.1 |
+| Pan | 6.2 | 6.7 |
+| Zoom | 9.4 | 8.3 |
+
+Zooming is cheaper because there is less text to draw at each size. A drawing is rasterised once for each of three sizes, on the main thread. That took 1 to 9 ms a drawing on a busy M1, so the first frame at a new size is slower.

@@ -46,6 +46,7 @@ actions!(
         ShowHistory,
         ShowMachines,
         ToggleBuildQueue,
+        OpenMachine,
         ZoomIn,
         ZoomOut,
         FitFleet,
@@ -669,6 +670,13 @@ impl Render for FleetApp {
                 app.host.update(cx, |host, cx| {
                     if let Some(machine) = host.machine_in_hand() {
                         host.toggle_queue(&machine, cx);
+                    }
+                });
+            }))
+            .on_action(cx.listener(|app, _: &OpenMachine, _, cx| {
+                app.host.update(cx, |host, cx| {
+                    if let Some(machine) = host.machine_in_hand() {
+                        host.open(View::Machine(machine), cx);
                     }
                 });
             }))

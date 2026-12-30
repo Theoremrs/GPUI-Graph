@@ -13,6 +13,7 @@ mod history;
 mod host;
 mod live;
 mod look;
+mod machine;
 mod pane;
 mod queues;
 mod replay;

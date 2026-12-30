@@ -32,7 +32,7 @@ fn run(id: &str) -> Subject {
 }
 
 impl Bench {
-    fn card(&self, subject: &Subject, cx: &mut TestAppContext) -> PlacementId {
+    pub(super) fn card(&self, subject: &Subject, cx: &mut TestAppContext) -> PlacementId {
         self.with(cx, |app, _, cx| {
             let host = app.read(cx).host().read(cx);
             let build =
@@ -388,6 +388,8 @@ fn a_double_click_zooms_in_on_that_place(cx: &mut TestAppContext) {
         std::thread::sleep(std::time::Duration::from_millis(20));
         bench.with(cx, |_, window, cx| window.render_frame(cx));
     }
+    // The last frame may have begun before the time was up.
+    bench.with(cx, |_, window, cx| window.render_frame(cx));
     let after = bench.camera(cx);
     assert!((after.zoom - before.zoom * 2.0).abs() < 1e-3, "{after:?}");
     assert!(near(under(before), under(after)));
@@ -638,9 +640,10 @@ fn assert_nothing_kept_is_wrong(bench: &Bench, step: usize, cx: &mut TestAppCont
     let kept = kept.1.iter().chain(&kept.2);
     for (was, is) in kept.zip(fresh.1.iter().chain(&fresh.2)) {
         let apart = (was.x - is.x).abs().max((was.y - is.y).abs());
-        // Lines of text are whole pixels high, so a card's height follows the zoom only roughly.
+        // Lines of text are whole pixels high and the queue's button never gets smaller, so a card's
+        // height follows the zoom only roughly.
         let taller = (was.height - is.height).abs();
-        assert!(taller < 1.5 + is.height * 0.04, "{step}: {was:?} {is:?}");
+        assert!(taller < 1.5 + is.height * 0.05, "{step}: {was:?} {is:?}");
         assert!((was.width - is.width).abs() < 1.5, "{step}: {was:?} {is:?}");
         assert!(apart < 1.5, "{step}: {was:?} {is:?}");
     }
@@ -735,6 +738,14 @@ fn put(bench: &Bench, subject: &Subject, at: CanvasPoint, cx: &mut TestAppContex
 fn a_small_move_counts_from_far_away(cx: &mut TestAppContext) {
     let bench = Bench::open(WIDE, cx);
     camera_to(&bench, 100.0, 100.0, gpui_graph::MIN_ZOOM, cx);
+    // Ports known from close by are more exact than any measured here, so start with these.
+    bench.with(cx, |app, window, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |canvas, cx| canvas.projection_changed(window, cx));
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+    });
     let home = drawn(&bench, cx);
     for (step, subject) in ["link-check", "release-notes"].map(run).iter().enumerate() {
         let at = home[subject];
