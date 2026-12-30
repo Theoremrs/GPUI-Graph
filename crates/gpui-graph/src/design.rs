@@ -14,7 +14,7 @@ use crate::ids::PlacementId;
 use crate::model::{CanvasPoint, CanvasRecord};
 
 /// Minimum supported semantic zoom factor.
-pub const MIN_ZOOM: f32 = 0.40;
+pub const MIN_ZOOM: f32 = 0.10;
 /// Maximum supported semantic zoom factor.
 pub const MAX_ZOOM: f32 = 2.25;
 
@@ -782,12 +782,15 @@ impl CanvasLayoutResolver {
             let mut y = pl.position.y.max(min_origin.1);
 
             if let Some(gap) = non_overlap_gap {
+                // Measured sizes are whole device pixels, which are larger here the further the
+                // camera is away. Without this allowance, zooming would nudge cards along.
+                let enough = (gap - 1.0 / metrics.transform.zoom.max(MIN_ZOOM)).max(0.0);
                 let mut guard = 0usize;
                 while guard < 512 {
                     let candidate = CanvasRect::new(x, y, w, h);
                     if let Some((_, prior)) = placed_list
                         .iter()
-                        .find(|(_, r)| candidate.intersects_with_gap(r, gap))
+                        .find(|(_, r)| candidate.intersects_with_gap(r, enough))
                     {
                         y = prior.bottom() + gap.max(row_gap_px);
                         collision_adjustments += 1;

@@ -205,6 +205,26 @@ pub fn route_wire(
     direct
 }
 
+/// A right-angled route through corners the caller chose, for wires that should share a path.
+///
+/// It leaves `start` and reaches `end` horizontally. Corners after the first are joined as given, so
+/// consecutive ones should share a row or a column. Nothing is routed around: whoever chose the
+/// corners answers for what lies between them.
+pub fn route_through(
+    start: CanvasPoint,
+    corners: &[CanvasPoint],
+    end: CanvasPoint,
+    metrics: RoutingMetrics,
+) -> WireRoute {
+    let (Some(first), Some(last)) = (corners.first(), corners.last()) else {
+        return rounded(&[start, end], metrics.corner_radius);
+    };
+    let mut points = vec![start, CanvasPoint::new(first.x, start.y)];
+    points.extend(corners);
+    points.extend([CanvasPoint::new(last.x, end.y), end]);
+    rounded(&without_straight_joints(points), metrics.corner_radius)
+}
+
 /// Flatten each candidate once. Reject distant rectangles before testing individual
 /// chords, including thin blockers that fit entirely between two sample points.
 struct Trace {
@@ -744,6 +764,26 @@ mod tests {
             assert_eq!(before, after);
             assert_eq!((after.start, after.end()), (start.point, end.point));
         }
+    }
+
+    #[test]
+    fn a_route_through_corners_is_right_angled_and_keeps_its_ends() {
+        let (start, end) = (CanvasPoint::new(0., 0.), CanvasPoint::new(300., 60.));
+        let corners = [CanvasPoint::new(20., 90.), CanvasPoint::new(280., 90.)];
+        let route = route_through(start, &corners, end, RoutingMetrics::default());
+        assert_eq!((route.start, route.end()), (start, end));
+        let mut from = route.start;
+        for segment in &route.segments {
+            let to = segment.end();
+            if matches!(segment, WireSegment::Line(_)) {
+                assert!(from.x == to.x || from.y == to.y, "{from:?} to {to:?}");
+            }
+            from = to;
+        }
+        // Level with its port, the rail is one line without a joint.
+        let level = [CanvasPoint::new(20., 0.), CanvasPoint::new(280., 0.)];
+        let route = route_through(start, &level, end, RoutingMetrics::default());
+        assert_eq!(route.segments.len(), 5);
     }
 
     #[test]

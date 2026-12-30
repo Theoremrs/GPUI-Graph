@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use gpui_graph::{
-    CanvasPlacement, CanvasRecord, GraphConnection, GraphOwner, MeasuredNodeSize, PlacementTarget,
-    PortKey, RelationshipKind, ResolvedCanvasLayout, ResultFreshness, SemanticDetailLevel,
-    StepReadiness,
+    CanvasPlacement, CanvasPoint, CanvasRecord, GraphConnection, GraphOwner, MeasuredNodeSize,
+    PlacementTarget, PortKey, RelationshipKind, ResolvedCanvasLayout, ResultFreshness,
+    SemanticDetailLevel, StepReadiness,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme as _;
@@ -122,6 +122,12 @@ pub trait EdgePresenter: Send + Sync {
     ) -> EdgeDecoration {
         default_edge_decoration(connection)
     }
+
+    /// Corners the wire has to pass, in canvas units, in place of a route of its own. Wires that
+    /// leave one port through such corners are drawn as one trunk with a branch each.
+    fn corners(&self, _connection: &GraphConnection) -> Vec<CanvasPoint> {
+        Vec::new()
+    }
 }
 
 /// Ordered registry of consumer-supplied [`EdgePresenter`]s with built-in semantic defaults.
@@ -147,6 +153,15 @@ impl EdgePresenterRegistry {
         cx: &App,
     ) -> EdgePresentationStyle {
         self.resolve(connection, owner, cx).0
+    }
+
+    pub(crate) fn corners(&self, connection: &GraphConnection) -> Vec<CanvasPoint> {
+        self.presenters
+            .iter()
+            .rev()
+            .map(|presenter| presenter.corners(connection))
+            .find(|corners| !corners.is_empty())
+            .unwrap_or_default()
     }
 
     /// Stroke and decoration from the most recently registered presenter that claims the edge.

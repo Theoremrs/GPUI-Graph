@@ -24,6 +24,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
@@ -108,6 +109,7 @@ enum CanvasDragMode {
         canvas_id: gpui_graph::CanvasId,
         placement_id: PlacementId,
         grab_offset_canvas: (f32, f32),
+        moved: bool,
     },
 }
 
@@ -473,7 +475,8 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         cx: &mut Context<Self>,
     ) {
         if event.pressed_button != Some(MouseButton::Left) {
-            self.drag = None;
+            // Let go outside the window.
+            self.end_drag(cx);
             return;
         }
         let local = self.local_viewport_point(event.position);
@@ -488,7 +491,11 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                 canvas_id,
                 placement_id,
                 grab_offset_canvas,
+                ..
             }) => {
+                if let Some(CanvasDragMode::Node { moved, .. }) = &mut self.drag {
+                    *moved = true;
+                }
                 let world = self.screen_to_canvas(local);
                 let next = CanvasPoint::new(
                     (world.x - grab_offset_canvas.0).max(8.0),
@@ -508,9 +515,24 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         &mut self,
         _event: &MouseUpEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        self.drag = None;
+        self.end_drag(cx);
+    }
+
+    /// Tell the host once that a node it followed has been let go.
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(CanvasDragMode::Node {
+            canvas_id,
+            placement_id,
+            moved: true,
+            ..
+        }) = self.drag.take()
+        {
+            self.host.update(cx, |host, cx| {
+                host.finish_move(&canvas_id, &placement_id, cx);
+            });
+        }
     }
 
     fn on_viewport_scroll(
@@ -616,6 +638,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             self.follow_active_node = false;
             self.host.update(cx, |host, cx| {
                 host.move_placement(&cid, &pid, next, cx);
+                host.finish_move(&cid, &pid, cx);
             });
             cx.stop_propagation();
             cx.notify();
@@ -688,6 +711,11 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         let unavailable = self.unavailable_placements(canvas_rec, cx);
         let owner = self.host.read(cx).owner(cx);
         let zoom = self.transform.zoom;
+        let on_screen = |corner: CanvasPoint| {
+            let at = self.transform.canvas_to_screen(corner);
+            let origin = self.viewport_bounds.map_or(Point::default(), |b| b.origin);
+            CanvasPoint::new(at.x + f32::from(origin.x), at.y + f32::from(origin.y))
+        };
         let mut wires = Vec::new();
         let mut unresolved = Vec::new();
         let mut connected: BTreeMap<PlacementId, BTreeSet<PortKey>> = BTreeMap::new();
@@ -725,6 +753,12 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                         to_fallback_y: fallback(&to),
                         from,
                         to,
+                        corners: self
+                            .edge_presenters
+                            .corners(connection)
+                            .into_iter()
+                            .map(on_screen)
+                            .collect(),
                         style,
                         decoration,
                     });
@@ -817,15 +851,19 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         let handle = cx.focus_handle().tab_index(0).tab_stop(true);
         let selected = placement_id.clone();
         let subscription = cx.on_focus(&handle, window, move |view, _, cx| {
-            view.host.update(cx, |host, cx| {
-                if host.selected_placement_id(cx).as_ref() != Some(&selected) {
-                    host.select_placement(Some(selected.clone()), cx);
-                }
-            });
+            view.select(&selected, cx);
         });
         self.node_focus
             .insert(placement_id.clone(), (handle.clone(), subscription));
         handle
+    }
+
+    fn select(&mut self, placement_id: &PlacementId, cx: &mut Context<Self>) {
+        self.host.update(cx, |host, cx| {
+            if host.selected_placement_id(cx).as_ref() != Some(placement_id) {
+                host.select_placement(Some(placement_id.clone()), cx);
+            }
+        });
     }
 
     fn begin_node_drag(
@@ -839,14 +877,13 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
     ) {
         self.focus_placement(&placement_id, window, cx);
         window.prevent_default();
-        self.host.update(cx, |host, cx| {
-            host.select_placement(Some(placement_id.clone()), cx);
-        });
+        self.select(&placement_id, cx);
         let world = self.screen_to_canvas(self.local_viewport_point(event.position));
         self.drag = Some(CanvasDragMode::Node {
             canvas_id,
             placement_id,
             grab_offset_canvas: (world.x - origin.0, world.y - origin.1),
+            moved: false,
         });
     }
 
@@ -906,9 +943,11 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         let pid = placement.placement_id.clone();
         let rect = layout.node_rects.get(&pid).copied().unwrap_or_default();
         let zoom = self.transform.zoom;
+        let offset = self.host.read(cx).drawn_offset(&pid, cx);
         let screen = self
             .transform
-            .canvas_to_screen(CanvasPoint::new(rect.x, rect.y));
+            .canvas_to_screen(CanvasPoint::new(rect.x + offset.x, rect.y + offset.y));
+        let menu = self.host.read(cx).node_menu(&pid, cx);
         let view = cx.entity();
 
         let node = {
@@ -938,6 +977,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             placement,
             layout,
             detail_level: layout.detail_level,
+            zoom,
             is_selected,
             is_active,
             node: &node,
@@ -975,7 +1015,9 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         let frame = Rc::clone(&self.frame);
         let measured_id = pid.clone();
 
-        div()
+        let chosen = (view.clone(), pid.clone());
+        let pressed = chosen.clone();
+        let node = div()
             .id(SharedString::from(format!(
                 "gwb-node-frame-{}",
                 pid.as_str()
@@ -1015,13 +1057,29 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                     }
                 });
             })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 // Prevent node clicks from starting a background viewport pan.
                 cx.stop_propagation();
+                pressed.0.update(cx, |view, cx| view.select(&pressed.1, cx));
+            })
+            .when(menu.is_some(), |node| {
+                node.on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                    let (view, placement_id) = &chosen;
+                    view.update(cx, |view, cx| {
+                        view.focus_placement(placement_id, window, cx);
+                        view.select(placement_id, cx);
+                    });
+                })
             })
             .children(grip)
-            .child(scaled(zoom, body))
-            .into_any_element()
+            .child(scaled(zoom, body));
+        // Outside the scaled body, so the menu keeps the size of every other menu.
+        match menu {
+            Some(fill) => node
+                .context_menu(move |menu, window, cx| fill(menu, window, cx))
+                .into_any_element(),
+            None => node.into_any_element(),
+        }
     }
 
     /// Zoom out, current zoom, zoom in, and fit. For a host toolbar or the floating controls.

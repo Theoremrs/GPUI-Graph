@@ -8,6 +8,9 @@ use gpui_graph::{
     CanvasId, CanvasPlacement, CanvasPoint, CanvasRecord, GraphOwner, MeasuredNodeSize,
     PlacementId, PlacementTarget, ResolvedCanvasLayout, SemanticDetailLevel,
 };
+use std::rc::Rc;
+
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{AnyElement, App, Context, Hsla, Window};
 
 use crate::ports::NodeHandle;
@@ -44,6 +47,9 @@ pub struct CanvasCaption {
     pub position: CanvasPoint,
 }
 
+/// Fills a node's context menu each time it opens.
+pub type NodeMenu = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+
 /// Parameters passed to [`GraphCanvasHost::render_host_node`] when a host supplies custom
 /// interactive chrome for standard placements.
 pub struct HostNodeRenderArgs<'a> {
@@ -51,6 +57,8 @@ pub struct HostNodeRenderArgs<'a> {
     pub placement: &'a CanvasPlacement,
     pub layout: &'a ResolvedCanvasLayout,
     pub detail_level: SemanticDetailLevel,
+    /// Camera zoom, for a node that simplifies further than [`Self::detail_level`] says.
+    pub zoom: f32,
     pub is_selected: bool,
     pub is_active: bool,
     /// Port anchors and drag area for this node.
@@ -140,6 +148,27 @@ pub trait GraphCanvasHost: Sized + 'static {
         position: CanvasPoint,
         cx: &mut Context<Self>,
     );
+
+    /// A drag was let go, or a nudge applied, after [`Self::move_placement`] followed it. The place
+    /// to rearrange what the node now covers, which would be restless while it still moves.
+    fn finish_move(
+        &mut self,
+        _canvas_id: &CanvasId,
+        _placement_id: &PlacementId,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
+    /// Where a node is drawn relative to its position, in canvas units. A host that animates a move
+    /// sets the final position at once, so layout is settled, and lets this run out to zero.
+    fn drawn_offset(&self, _placement_id: &PlacementId, _cx: &App) -> CanvasPoint {
+        CanvasPoint::new(0.0, 0.0)
+    }
+
+    /// The menu a secondary click or Shift-F10 opens on a node. The node is selected first.
+    fn node_menu(&self, _placement_id: &PlacementId, _cx: &App) -> Option<NodeMenu> {
+        None
+    }
 
     /// Whether the workspace is currently collapsed into compact/minimap overview mode.
     fn is_minimap_collapsed(&self, _cx: &App) -> bool {

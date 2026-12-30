@@ -20,7 +20,7 @@ pub mod wires;
 
 pub use canvas_view::{CanvasChrome, GraphCanvasView, MinimapPresence, MinimapStyle};
 pub use host::{
-    ActiveWorkSummary, CanvasCaption, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs,
+    ActiveWorkSummary, CanvasCaption, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs, NodeMenu,
 };
 pub use ports::NodeHandle;
 pub use presenters::{

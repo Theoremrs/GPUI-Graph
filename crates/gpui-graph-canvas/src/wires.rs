@@ -7,7 +7,7 @@
 use gpui_graph::{
     CanvasPoint, CanvasRect, ConnectionId, EdgeRouting, PortRef, PortSide, RelationshipKind,
     RoutingMetrics, WireEnd, WireRoute, WireSegment, assign_trunks, free_width_at, place_label,
-    route_wire,
+    route_through, route_wire,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
@@ -80,6 +80,8 @@ pub struct ResolvedWire {
     pub label: Option<CanvasRect>,
     /// Both ends landed on ports their presenters marked, rather than estimated rows.
     pub ports_measured: bool,
+    /// What is drawn, when another wire already draws the trunk they share.
+    branch: Option<WireRoute>,
     style: EdgePresentationStyle,
     decoration: EdgeDecoration,
 }
@@ -109,6 +111,8 @@ pub(crate) struct WireSpec {
     pub to: PortRef,
     pub from_fallback_y: f32,
     pub to_fallback_y: f32,
+    /// Corners the host chose, in window pixels.
+    pub corners: Vec<CanvasPoint>,
     pub style: EdgePresentationStyle,
     pub decoration: EdgeDecoration,
 }
@@ -151,7 +155,21 @@ impl WireLabelLayer {
             .collect();
         let mut trunks = assign_trunks(&elbows, metrics).into_iter();
         let mut resolved = Vec::with_capacity(attached.len());
-        for (spec, from, to, ports_measured) in attached {
+        for &(spec, from, to, ports_measured) in &attached {
+            if !spec.corners.is_empty() {
+                resolved.push(ResolvedWire {
+                    connection_id: spec.connection_id.clone(),
+                    from: spec.from.clone(),
+                    to: spec.to.clone(),
+                    route: route_through(from.point, &spec.corners, to.point, metrics),
+                    label: None,
+                    ports_measured,
+                    branch: branch_of(spec, to.point, &attached, metrics),
+                    style: spec.style.clone(),
+                    decoration: spec.decoration,
+                });
+                continue;
+            }
             let mut own = Vec::with_capacity(2);
             let mut others = Vec::with_capacity(frame.nodes.len());
             for (placement_id, rect) in &frame.nodes {
@@ -174,6 +192,7 @@ impl WireLabelLayer {
                 route: route_wire(from, to, &own, &others, spec.decoration.routing, metrics),
                 label: None,
                 ports_measured,
+                branch: None,
                 style: spec.style.clone(),
                 decoration: spec.decoration,
             });
@@ -286,6 +305,32 @@ impl WireLabelLayer {
         }
         placed
     }
+}
+
+/// The last part of a wire whose trunk a longer one from the same port draws.
+fn branch_of(
+    spec: &WireSpec,
+    end: CanvasPoint,
+    all: &[(&WireSpec, WireEnd, WireEnd, bool)],
+    metrics: RoutingMetrics,
+) -> Option<WireRoute> {
+    let last = spec.corners.last()?;
+    // The first of the furthest reaching wires draws the trunk.
+    let trunk = all
+        .iter()
+        .filter(|(other, ..)| other.from == spec.from)
+        .filter_map(|(other, ..)| Some((*other, other.corners.last()?.x)))
+        .reduce(|a, b| if b.1 > a.1 { b } else { a })?;
+    if trunk.0.connection_id == spec.connection_id {
+        return None;
+    }
+    // Long enough for a full bend, and drawn from where that begins, so nothing is drawn twice.
+    let start = CanvasPoint::new(last.x - metrics.corner_radius * 2.0, last.y);
+    let mut branch = route_through(start, &[*last], end, metrics);
+    if branch.segments.len() > 1 {
+        branch.start = branch.segments.remove(0).end();
+    }
+    Some(branch)
 }
 
 fn measure(label: &mut AnyElement, window: &mut Window, cx: &mut App) -> (f32, f32) {
@@ -425,23 +470,22 @@ pub(crate) fn paint_wires(
     window: &mut Window,
 ) {
     let frame = frame.borrow();
-    for wire in &frame.wires {
+    let trunks = frame.wires.iter().filter(|wire| wire.branch.is_none());
+    let branches = frame.wires.iter().filter(|wire| wire.branch.is_some());
+    for wire in trunks.chain(branches) {
+        let route = wire.branch.as_ref().unwrap_or(&wire.route);
         let strong = wire.decoration.emphasis == EdgeEmphasis::Active;
         let arrow = wire
             .has_arrow()
             .then_some(ARROW_LENGTH * scale * if strong { 1.4 } else { 1.0 });
         let width = wire.style.stroke_width_px * scale.clamp(0.75, 1.5);
         // A margin in the surface color keeps the upper wire legible where two cross.
+        // A branch grows out of its trunk, so it needs none.
+        if wire.branch.is_none() {
+            stroke(route, width + 4.0, palette.surface, false, arrow, window);
+        }
         stroke(
-            &wire.route,
-            width + 4.0,
-            palette.surface,
-            false,
-            arrow,
-            window,
-        );
-        stroke(
-            &wire.route,
+            route,
             width,
             wire.style.stroke_color,
             wire.style.dashed,
