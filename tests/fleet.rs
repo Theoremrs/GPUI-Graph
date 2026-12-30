@@ -660,6 +660,27 @@ fn a_run_with_a_small_share_is_not_blamed() {
 }
 
 #[test]
+fn a_clock_correction_does_not_bring_old_measurements_back() {
+    let hosts = hosts();
+    let mut snapshot = live::Snapshot::of(&hosts);
+    let mut report = collect::parse_report(PROBED).unwrap();
+    for at in [1100, 1115] {
+        snapshot.record(&hosts[0], Ok(report.clone()), at);
+    }
+    report.cpu = Some(4.0);
+    snapshot.record(&hosts[0], Ok(report), 1000);
+    for now in [1000, 1115] {
+        let data = snapshot.fleet(now);
+        let machine = data.machine("Build").unwrap();
+        assert_eq!(
+            machine.cpu,
+            Some(Reading::reported(4.0, (now - 1000) as u32))
+        );
+        assert_eq!(machine.cpu_history.iter().flatten().count(), 1);
+    }
+}
+
+#[test]
 fn a_machine_that_stops_answering_says_why_once_its_reading_is_old() {
     let hosts = hosts();
     let mut snapshot = live::Snapshot::of(&hosts);

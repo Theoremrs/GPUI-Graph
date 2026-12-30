@@ -175,15 +175,17 @@ impl Snapshot {
         machine.system = report.system;
         machine.cores = report.cores;
         machine.total = report.total;
+        // If the collector's clock moved backwards, its newer answer supersedes the
+        // abandoned timeline. Keep history ordered for latest() and chart lookups.
+        machine
+            .samples
+            .retain(|sample| sample.at < at && at - sample.at <= STEP_S * STEPS);
         machine.samples.push(Sample {
             at,
             cpu: report.cpu,
             available: report.available,
             disk: report.disk,
         });
-        machine
-            .samples
-            .retain(|sample| sample.at + STEP_S * STEPS >= at);
         match report.builds {
             Queued::Builds(builds) => {
                 machine.builds = LiveQueue {

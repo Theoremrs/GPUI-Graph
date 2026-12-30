@@ -1,15 +1,16 @@
 use std::io::Write as _;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::collect::{Report, parse_report};
 
 const PROBE: &str = include_str!("../../src/probe.sh");
 
-fn mocked_probe(mocks: &str) -> Report {
+fn mocked_probe(mocks: &str, home: &Path) -> Report {
     let mut child = Command::new("/bin/sh")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .env("HOME", "/dev/null")
+        .env("HOME", home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -47,10 +48,7 @@ fn probe_report_accepts_old_and_extended_agent_rows() {
     assert_eq!(parse_report(&unmeasured).unwrap().agents[0].cpu, None);
 }
 
-#[test]
-fn linux_probe_accounts_for_reaped_children_and_reused_pids_over_elapsed_time() {
-    let report = mocked_probe(
-        r#"
+const LINUX_MOCKS: &str = r#"
 uname() { echo Linux; }
 sleep() { :; }
 nproc() { echo 4; }
@@ -85,8 +83,11 @@ cat() {
       fi;;
   esac
 }
-"#,
-    );
+"#;
+
+#[test]
+fn linux_probe_accounts_for_reaped_children_and_reused_pids_over_elapsed_time() {
+    let report = mocked_probe(LINUX_MOCKS, Path::new("/dev/null"));
     let codex = report.agents.iter().find(|agent| agent.pid == 20).unwrap();
     assert_eq!(codex.started.as_deref(), Some("linux:1000:111"));
     // Parent gained 9 s, including 7 s from the old child, and the replacement used 2 s.
@@ -95,17 +96,20 @@ cat() {
     assert_eq!(report.agents.len(), 1, "metadata lookup saw PID 22 reused");
 }
 
-#[test]
-fn mac_probe_uses_start_time_and_whole_second_clock_fallback() {
-    let report = mocked_probe(
-        r#"
+const MAC_MOCKS: &str = r#"
 uname() { echo Darwin; }
 top() { echo 'CPU usage: 20% user, 10% sys, 70% idle'; }
 sysctl() { case "$2" in hw.ncpu) echo 4;; hw.memsize) echo 1048576;; esac; }
 vm_stat() { echo 'Mach Virtual Memory Statistics: (page size of 4096 bytes)'; }
 df() { echo '0 0 0 123'; }
 lsof() { :; }
-date() { if [ "${before+x}" ]; then echo 102.N; else echo 100.N; fi; }
+date() {
+  if [ "$1" = -j ]; then
+    [ "$2" = -f ] && [ "$3" = '%Y-%b-%dT%H:%M:%S' ] &&
+      [ "$4" = '2026-Dec-30T03:04:06' ] && [ "$5" = +%s ] && echo 1798599846
+  elif [ "${before+x}" ]; then echo 102.N
+  else echo 100.N; fi
+}
 ps() {
   if [ "$1" = -p ]; then
     echo '20 1 1024 0:02.00 Wed Dec 30 03:04:06 2026 /bin/codex'
@@ -116,12 +120,40 @@ ps() {
     echo '20 1 1024 1:30.00 Wed Dec 30 03:04:05 2026 /bin/claude'
   fi
 }
-"#,
-    );
+"#;
+
+#[test]
+fn mac_probe_uses_start_time_and_whole_second_clock_fallback() {
+    let report = mocked_probe(MAC_MOCKS, Path::new("/dev/null"));
     assert_eq!(report.agents.len(), 1);
     let agent = &report.agents[0];
     assert_eq!(agent.kind, "codex");
     assert_eq!(agent.started.as_deref(), Some("mac:2026-Dec-30T03:04:06"));
     assert_eq!(agent.cpu, Some(37.5));
     assert_eq!(agent.doing.as_deref(), Some("rustc"));
+}
+
+#[test]
+fn claude_session_metadata_must_be_dated_at_or_after_the_process_started() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let index = sessions.join("20.json");
+    for (mocks, birth) in [(LINUX_MOCKS, 1_001_110_u64), (MAC_MOCKS, 1_798_599_846_000)] {
+        let mocks = mocks.replace("codex", "claude");
+        for (timestamp, accepted) in [(Some(birth - 1), false), (None, false), (Some(birth), true)]
+        {
+            let updated = timestamp.map_or_else(String::new, |ms| format!(",\"updatedAt\": {ms}"));
+            let contents = format!(r#"{{"name": "Current title", "status": "working"{updated}}}"#);
+            std::fs::write(&index, contents).unwrap();
+            let report = mocked_probe(&mocks, home.path());
+            let agent = report.agents.iter().find(|agent| agent.pid == 20).unwrap();
+            assert_eq!(agent.name.as_deref(), accepted.then_some("Current title"));
+            assert_eq!(agent.status.as_deref(), accepted.then_some("working"));
+            assert_eq!(
+                agent.active_at,
+                timestamp.filter(|_| accepted).map(|ms| ms / 1000)
+            );
+        }
+    }
 }

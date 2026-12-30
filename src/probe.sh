@@ -117,7 +117,21 @@ agents=$(printf '%s\n--\n%s\n' "$before" "$after" | awk -v os="$os" -v first="$b
       printf "%d %s %d %s %s %s\n", p, name[p], kb[p], rate, started[p], doing[p]
     } }')
 
-text_in() { tr -d '\n' < "$2" | sed -nE 's/.*"'"$1"'":"(([^"\\]|\\.)*)".*/\1/p'; }
+text_in() { printf '%s\n' "$session" | sed -nE 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p'; }
+session_is_current() {
+  case "$started" in
+    linux:*)
+      birth=${started#linux:}
+      awk -v seen="$1" -v boot="${birth%:*}" -v ticks="${birth#*:}" -v hz="$hz" '
+        BEGIN { exit !(boot ~ /^[0-9]+$/ && ticks ~ /^[0-9]+$/ && hz > 0 &&
+                       seen ~ /^[0-9]+$/ && seen >= boot * 1000 + ticks * 1000 / hz) }';;
+    mac:*)
+      birth=$(date -j -f '%Y-%b-%dT%H:%M:%S' "${started#mac:}" +%s 2>/dev/null) || return 1
+      awk -v seen="$1" -v birth="$birth" '
+        BEGIN { exit !(birth ~ /^[0-9]+$/ && seen ~ /^[0-9]+$/ && seen >= birth * 1000) }';;
+    *) return 1;;
+  esac
+}
 printf '%s\n' "$agents" | while read -r pid kind kb used started doing; do
   [ -n "$pid" ] || continue
   if [ "$os" = Linux ]; then where=$(readlink "/proc/$pid/cwd" 2>/dev/null)
@@ -125,8 +139,13 @@ printf '%s\n' "$agents" | while read -r pid kind kb used started doing; do
   name=; status=; seen=
   index="$HOME/.claude/sessions/$pid.json"
   if [ "$kind" = claude ] && [ -r "$index" ]; then
-    name=$(text_in name "$index"); status=$(text_in status "$index")
-    seen=$(tr -d '\n' < "$index" | sed -nE 's/.*"updatedAt":([0-9]+).*/\1/p')
+    # Read once so the timestamp and labels come from the same contents.
+    session=$(tr -d '\n' < "$index" 2>/dev/null) || session=
+    updated=$(printf '%s\n' "$session" | sed -nE 's/.*"updatedAt"[[:space:]]*:[[:space:]]*([0-9]+)[[:space:]]*[,}].*/\1/p')
+    if session_is_current "$updated"; then
+      seen=$updated
+      name=$(text_in name); status=$(text_in status)
+    fi
   fi
   branch=
   if [ -n "$where" ] && [ "$where" != / ]; then
