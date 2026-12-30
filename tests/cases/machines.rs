@@ -2,7 +2,7 @@
 
 use super::*;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _};
-use gpui_kit::{MouseButton, Pixels, Point, SharedString, point};
+use gpui_kit::{MouseButton, MouseDownEvent, Pixels, PlatformInput, Point, SharedString, point};
 use telemetry::Kind;
 
 fn machine_of(id: &str) -> Subject {
@@ -27,6 +27,31 @@ impl Bench {
             window.pointer_move(at, None, cx);
             window.render_frame(cx);
         });
+    }
+
+    fn choose(&self, subject: Subject, cx: &mut TestAppContext) {
+        let card = self.card(&subject, cx);
+        self.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().clone();
+            host.update(cx, |host, cx| host.select_placement(Some(card), cx));
+        });
+        self.rest(cx);
+    }
+
+    fn click(&self, at: Point<Pixels>, count: usize, cx: &mut TestAppContext) {
+        self.with(cx, |_, window, cx| {
+            window.pointer_move(at, None, cx);
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: at,
+                    click_count: count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.pointer_up(at, MouseButton::Left, cx);
+        });
+        self.rest(cx);
     }
 
     /// Both ends of every wire, from left to right.
@@ -74,12 +99,7 @@ fn a_chosen_machine_stays_lifted_until_another_is(cx: &mut TestAppContext) {
     let bench = Bench::open(WIDE, cx);
     let click = |id: &str, cx: &mut TestAppContext| {
         let at = bench.middle_of(id, cx);
-        bench.with(cx, |_, window, cx| {
-            window.pointer_move(at, None, cx);
-            window.pointer_down(at, MouseButton::Left, cx);
-            window.pointer_up(at, MouseButton::Left, cx);
-        });
-        bench.rest(cx);
+        bench.click(at, 1, cx);
     };
     click(MINI, cx);
     bench.point_at(point(px(20.0), px(800.0)), cx);
@@ -93,35 +113,184 @@ fn a_chosen_machine_stays_lifted_until_another_is(cx: &mut TestAppContext) {
     assert_eq!(bench.lift(BUILD, cx), 1.0, "its queue is in hand");
 }
 
+/// Change what some machines are, in an arrangement someone may have got used to.
+fn swap(bench: &Bench, kinds: &[(&str, Kind)], cx: &mut TestAppContext) {
+    let mut next = fleet();
+    for (id, kind) in kinds {
+        let machine = next.machines.iter_mut().find(|m| m.id == *id).unwrap();
+        machine.kind = *kind;
+    }
+    refresh_bench(bench, next, cx);
+    assert_nothing_overlaps(&drawn(bench, cx));
+}
+
 #[gpui_kit::test]
 fn another_device_takes_its_place_around_the_same_middle(cx: &mut TestAppContext) {
+    let notes = Subject::Run("release-notes".into());
+    for kind in Kind::ALL {
+        let bench = Bench::open(WIDE, cx);
+        bench.choose(Subject::Run("link-check".into()), cx);
+        let mut before = drawn(&bench, cx);
+        swap(&bench, &[(MINI, kind)], cx);
+        let mut after = drawn(&bench, cx);
+        let was = before.remove(&machine_of(MINI)).unwrap();
+        let mini = after.remove(&machine_of(MINI)).unwrap();
+        assert!((mini.x - was.x).abs() < 1.0, "{kind:?} stays in its column");
+        if kind != Kind::Desktop {
+            // Every other device is too big for the gap. Its run goes with it.
+            let run = after.insert(notes.clone(), before[&notes]).unwrap();
+            let zoom = mini.width / crate::machine::WIDTH;
+            let port = mini.y + crate::machine::port(kind) * zoom;
+            assert!((run.center().y - port).abs() < 1.5, "{kind:?}");
+        }
+        assert_eq!(after, before, "{kind:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_device_that_shrinks_makes_room_for_one_that_grows(cx: &mut TestAppContext) {
     let bench = Bench::open(WIDE, cx);
-    let others = |bench: &Bench, cx: &mut TestAppContext| {
-        let mut cards = drawn(bench, cx);
-        cards.remove(&machine_of(MINI));
-        cards
+    bench.choose(Subject::Run("link-check".into()), cx);
+    let port = port_height(&bench, MINI, cx);
+    let smaller = Kind::Desktop;
+    let kinds = [(LAPTOP, smaller), (MINI, Kind::Runner), (BUILD, smaller)];
+    swap(&bench, &kinds, cx);
+    let now = port_height(&bench, MINI, cx);
+    assert!((now - port).abs() < 1.0, "{port} to {now}");
+}
+
+#[gpui_kit::test]
+fn a_machine_that_goes_elsewhere_takes_its_queue_along(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.toggle(MINI, cx);
+    let gap = |bench: &Bench, cx: &mut TestAppContext| {
+        let cards = drawn(bench, cx);
+        let build = cards[&Subject::Build(MINI.into(), "m1".into())];
+        (build.y - cards[&machine_of(MINI)].center().y).abs()
     };
-    // Chosen, so this is an arrangement to keep.
-    let link_check = bench.card(&Subject::Run("link-check".into()), cx);
+    let before = gap(&bench, cx);
+    swap(&bench, &[(MINI, Kind::Server)], cx);
+    let after = gap(&bench, cx);
+    assert!(after < before + 60.0, "{before} to {after}");
+}
+
+#[gpui_kit::test]
+fn nothing_is_kept_of_a_move_nobody_saw_the_end_of(cx: &mut TestAppContext) {
+    let kept = |bench: &Bench, cx: &mut TestAppContext| {
+        bench.with(cx, |_, _, cx| crate::machine::images_in_motion(cx))
+    };
+    let bench = Bench::open(WIDE, cx);
+    let start = |bench: &Bench, cx: &mut TestAppContext| {
+        let at = bench.middle_of(MINI, cx);
+        bench.point_at(at, cx);
+        bench.with(cx, |app, window, cx| {
+            app.update(cx, |app, cx| app.advance_camera(0.03, cx));
+            window.render_frame(cx);
+        });
+        assert_eq!(kept(bench, cx), 1);
+    };
+    start(&bench, cx);
+    // Out of view.
     bench.with(cx, |app, _, cx| {
-        let host = app.read(cx).host().clone();
-        host.update(cx, |host, cx| host.select_placement(Some(link_check), cx));
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |canvas, cx| {
+            let mut away = canvas.transform();
+            away.pan_x -= 5000.0;
+            canvas.set_transform(away, cx);
+        });
     });
     bench.rest(cx);
-    let (before, port) = (others(&bench, cx), port_height(&bench, MINI, cx));
-    for kind in Kind::ALL {
-        let mut next = fleet();
-        let mini = next.machines.iter_mut().find(|m| m.id == MINI).unwrap();
-        mini.kind = kind;
-        refresh_bench(&bench, next, cx);
-        assert_eq!(others(&bench, cx), before, "{kind:?}");
-        assert_nothing_overlaps(&drawn(&bench, cx));
-        let now = port_height(&bench, MINI, cx);
-        if crate::machine::size(kind).height <= crate::machine::size(Kind::Desktop).height + 10.0 {
-            assert!((now - port).abs() < 1.0, "{kind:?}: {port} to {now}");
-        }
-        bench.with(cx, |app, _, cx| assert_geometry(app, cx));
+    assert_eq!(kept(&bench, cx), 0);
+
+    let bench = Bench::open(WIDE, cx);
+    start(&bench, cx);
+    let mut next = fleet();
+    next.machines.retain(|machine| machine.id != MINI);
+    next.runs.retain(|run| run.machine != MINI);
+    let host = bench.with(cx, |app, _, cx| app.read(cx).host().clone());
+    bench.with(cx, |_, _, cx| {
+        host.update(cx, |host, cx| host.refresh(next, cx));
+        assert!(!host.read(cx).is_moving(), "nobody is left to wait for");
+    });
+    bench.rest(cx);
+    assert_eq!(kept(&bench, cx), 0);
+}
+
+#[gpui_kit::test]
+fn all_that_is_drawn_of_a_machine_can_be_used(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let bounds = |id: &'static str, cx: &mut TestAppContext| {
+        bench.with(cx, |_, window, _| window.find(id).bounds())
+    };
+    // The far end of a long note.
+    bench.press("cmd-p", cx);
+    let note = bounds("fleet-note-build-server", cx);
+    let end = point(note.right() - px(2.0), note.center().y);
+    bench.click(end, 1, cx);
+    assert_eq!(bench.chosen(cx), [machine_of(BUILD)]);
+    bench.press("escape", cx);
+    // The cover of the desktop, once it is up.
+    let mini = bounds(MINI, cx);
+    bench.point_at(mini.center(), cx);
+    bench.rest(cx);
+    bench.point_at(point(mini.center().x, mini.top() + px(2.0)), cx);
+    bench.rest(cx);
+    assert_eq!(bench.lift(MINI, cx), 1.0);
+}
+
+#[gpui_kit::test]
+fn a_double_click_opens_a_machine(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let at = bench.middle_of(MINI, cx);
+    bench.click(at, 1, cx);
+    assert_eq!(bench.view(cx), View::Fleet);
+    bench.click(at, 2, cx);
+    assert_eq!(bench.view(cx), View::Machine(MINI.into()));
+}
+
+#[gpui_kit::test]
+fn the_mark_of_a_chosen_machine_shows_from_far_away(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.choose(machine_of(MINI), cx);
+    let size = bench.with(cx, |app, window, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |canvas, cx| {
+            let mut far = canvas.transform();
+            far.zoom = gpui_graph::MIN_ZOOM;
+            canvas.set_transform(far, cx);
+        });
+        window.render_frame(cx);
+        window.render_frame(cx);
+        window.find("fleet-mark-mac-mini").bounds().size
+    });
+    assert!(size.height >= px(2.0) && size.width >= px(10.0), "{size:?}");
+}
+
+/// Captions are text on the canvas, which a wire must not strike through.
+#[gpui_kit::test]
+fn wires_leave_every_caption_alone(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let mut busy = fleet();
+    busy.runs.push(another_run("extra", RUNNER));
+    refresh_bench(&bench, busy, cx);
+    for machine in [MINI, BUILD, RIG] {
+        bench.toggle(machine, cx);
     }
+    bench.press("cmd-p", cx);
+    bench.with(cx, |app, window, cx| {
+        let app = app.read(cx);
+        let machines = &app.host().read(cx).fleet.machines;
+        let wires = app.canvas().read(cx).resolved_wires();
+        for machine in machines {
+            let id = SharedString::from(format!("fleet-note-{}", machine.id));
+            let note = window.find(id).bounds();
+            // Canvas and window differ by where the canvas begins.
+            let card = window.find(SharedString::from(machine.id.clone())).bounds();
+            assert!(note.left() >= card.left() && note.right() <= card.right());
+        }
+        assert!(wires.len() > machines.len());
+    });
+    bench.with(cx, |app, _, cx| assert_geometry(app, cx));
 }
 
 /// How high the wires of a machine leave it, in window pixels.
@@ -136,7 +305,7 @@ fn port_height(bench: &Bench, machine: &str, cx: &mut TestAppContext) -> f32 {
         let zoom = canvas.transform().zoom;
         let kind = app.host().read(cx).fleet.machine(machine).unwrap().kind;
         let exit = node.center().x + hardware::size(kind).exit as f32 * zoom;
-        let under = exit - wire.route.start.x;
+        let under = exit - wire.from_socket_to_socket().start.x;
         assert!((under - 5.0 * zoom).abs() < 1.0, "{kind:?}: {under} in");
         wire.route.start.y
     })
@@ -166,12 +335,7 @@ fn a_chosen_machine_can_be_told_from_one_whose_queue_is_lit(cx: &mut TestAppCont
     let bench = Bench::open(WIDE, cx);
     bench.toggle(MINI, cx);
     let choose = |subject: Subject, cx: &mut TestAppContext| {
-        let card = bench.card(&subject, cx);
-        bench.with(cx, |app, _, cx| {
-            let host = app.read(cx).host().clone();
-            host.update(cx, |host, cx| host.select_placement(Some(card), cx));
-        });
-        bench.rest(cx);
+        bench.choose(subject, cx);
         let marked = bench.with(cx, |_, window, _| window.try_find("fleet-mark-mac-mini"));
         (bench.lift(MINI, cx), marked.is_some())
     };

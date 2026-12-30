@@ -94,7 +94,7 @@ impl Bench {
         self.rest(cx);
     }
 
-    fn chosen(&self, cx: &mut TestAppContext) -> Vec<Subject> {
+    pub(crate) fn chosen(&self, cx: &mut TestAppContext) -> Vec<Subject> {
         self.with(cx, |app, _, cx| {
             let app = app.read(cx);
             let host = app.host().read(cx);

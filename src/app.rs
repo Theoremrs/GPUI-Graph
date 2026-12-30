@@ -27,6 +27,7 @@ use gpui_kit::{
 
 use crate::host::{FleetHost, RUN_ROW_GAP, Subject, View};
 use crate::look::strained;
+use crate::machine;
 use crate::settings::{self, OpenSettings};
 use crate::telemetry::{Fleet, Origin};
 
@@ -634,6 +635,8 @@ impl Render for FleetApp {
         self.follow_view(window, cx);
         self.follow_queues(cx);
         self.tick(window, cx);
+        let in_motion = self.host.read(cx).machines_in_motion();
+        machine::forget_moved(|id| in_motion.contains(id), window, cx);
         let pane = self.host.update(cx, |host, cx| host.pane(cx));
         let toolbar = self.toolbar(cx);
         let theme = cx.theme();

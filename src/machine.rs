@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Global, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, PathBuilder, Pixels, Point, RenderImage, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, img, point,
-    prelude::FluentBuilder as _, rems, rgb,
+    prelude::FluentBuilder as _, px, rems, rgb,
 };
 
 use crate::hardware::{self, Part, Screen};
@@ -25,13 +25,11 @@ use crate::host::{FleetHost, Subject};
 use crate::look::strained;
 use crate::telemetry::{self, Fit, Kind, Machine, Reading, Strain, ago, gb};
 
-/// The column machines stand in. Narrower ones are centred in it.
-pub const COLUMN_WIDTH: f32 = 160.0;
+/// What a machine has to itself: room for its caption. The drawings are narrower, and centred.
+pub const WIDTH: f32 = 190.0;
 /// The name, and a line for what is wrong.
 const CAPTION: f32 = 42.0;
-/// Notes are longer than machines are wide.
-const CAPTION_WIDTH: f32 = 232.0;
-/// Room for a name below the narrowest machine, and enough to point at.
+/// Enough to point at, for the narrowest machine.
 const LEAST_WIDTH: f32 = 126.0;
 /// Wires go on for this much behind the case, so that no gap shows at its edge.
 const UNDER_THE_CASE: f32 = 5.0;
@@ -39,30 +37,32 @@ const UNDER_THE_CASE: f32 = 5.0;
 /// The machine and the caption below it. The same online and offline, so a machine that drops out
 /// moves nothing.
 pub const fn size(kind: Kind) -> MeasuredNodeSize {
-    let size = hardware::size(kind);
-    let width = size.width as f32;
     MeasuredNodeSize {
-        width: if width < LEAST_WIDTH {
-            LEAST_WIDTH
-        } else {
-            width
-        },
-        height: size.height as f32 + CAPTION,
+        width: WIDTH,
+        height: hardware::size(kind).height as f32 + headroom(kind) + CAPTION,
+    }
+}
+
+/// The cover of the desktop rises above the case. Every other part stays within its outline.
+const fn headroom(kind: Kind) -> f32 {
+    match kind {
+        Kind::Desktop => 10.0,
+        _ => 0.0,
     }
 }
 
 /// How far below the top of the card its wires arrive.
 pub const fn port(kind: Kind) -> f32 {
-    hardware::size(kind).height as f32 * 0.5
+    headroom(kind) + hardware::size(kind).height as f32 * 0.5
 }
 
 /// The top left corner that puts the middle of the machine at `middle`.
 pub const fn around(kind: Kind, middle: CanvasPoint) -> CanvasPoint {
-    CanvasPoint::new(middle.x - size(kind).width * 0.5, middle.y - port(kind))
+    CanvasPoint::new(middle.x - WIDTH * 0.5, middle.y - port(kind))
 }
 
 pub const fn middle(kind: Kind, at: CanvasPoint) -> CanvasPoint {
-    CanvasPoint::new(at.x + size(kind).width * 0.5, at.y + port(kind))
+    CanvasPoint::new(at.x + WIDTH * 0.5, at.y + port(kind))
 }
 
 pub const fn space(kind: Kind, at: CanvasPoint) -> CanvasRect {
@@ -182,6 +182,23 @@ fn images(
         cx.drop_image(last, Some(window));
     }
     images
+}
+
+/// Let go of the images of machines that stopped moving where nobody saw it, or left.
+pub fn forget_moved(is_moving: impl Fn(&str) -> bool, window: &mut Window, cx: &mut App) {
+    let moving = &mut cx.default_global::<Prints>().moving;
+    let done: Vec<_> = moving.extract_if(|id, _| !is_moving(id)).collect();
+    for (_, image) in done {
+        cx.drop_image(image, Some(window));
+    }
+}
+
+/// Only the app's own tests look at this.
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn images_in_motion(cx: &App) -> usize {
+    cx.try_global::<Prints>()
+        .map_or(0, |prints| prints.moving.len())
 }
 
 /// The CPU history of the last 15 minutes, on the screen of the machine. Gaps stay gaps, and an
@@ -342,7 +359,7 @@ impl FleetHost {
             hardware::trace_colours(cx.theme().is_dark(), hardware::is_graphite(f64::from(lift)));
         let drawing = div()
             .absolute()
-            .left(rems((size.width - width as f32) * 0.5 / 16.0))
+            .left(rems((WIDTH - width as f32) * 0.5 / 16.0))
             .top(rems((port(kind) - height as f32 * 0.5) / 16.0))
             .w(rems(width as f32 / 16.0))
             .h(rems(height as f32 / 16.0))
@@ -362,6 +379,8 @@ impl FleetHost {
         let readings = SharedString::from(readings(machine));
         // Only a chosen machine is marked, so the keyboard can be found among lit up ones.
         let mark = args.is_selected.then_some(palette.active);
+        // Beside a narrow machine nothing is there to point at.
+        let reach = (hardware::size(kind).width as f32).max(LEAST_WIDTH);
         let body = div()
             .id(SharedString::from(id))
             .aria_label(label)
@@ -369,8 +388,18 @@ impl FleetHost {
             .w_full()
             .h(rems(size.height / 16.0))
             .when(recedes, |node| node.opacity(0.4))
-            .on_hover(cx.listener(move |host, inside, _, cx| host.point_at(&over, *inside, cx)))
-            .tooltip(move |window, cx| Tooltip::new(readings.clone()).build(window, cx))
+            .child(
+                div()
+                    .id("reach")
+                    .absolute()
+                    .left(rems((WIDTH - reach) * 0.5 / 16.0))
+                    .w(rems(reach / 16.0))
+                    .h_full()
+                    .on_hover(
+                        cx.listener(move |host, inside, _, cx| host.point_at(&over, *inside, cx)),
+                    )
+                    .tooltip(move |window, cx| Tooltip::new(readings.clone()).build(window, cx)),
+            )
             .child(drawing)
             .child(end_of_wires(args.node, PortKey::Contents, kind))
             .child(end_of_wires(args.node, PortKey::Provider, kind))
@@ -383,7 +412,7 @@ impl FleetHost {
 /// Where the wires of one side go in behind the case.
 fn end_of_wires(node: &NodeHandle, key: PortKey, kind: Kind) -> Div {
     const REACH: f32 = 4.0;
-    let middle = size(kind).width * 0.5;
+    let middle = WIDTH * 0.5;
     let size = hardware::size(kind);
     let from = if key.is_incoming() {
         middle + size.entry as f32 + UNDER_THE_CASE
@@ -406,7 +435,6 @@ fn caption(
     compact: bool,
     palette: &CanvasPalette,
 ) -> Div {
-    let size = size(machine.kind);
     // Far away the caption uses all the room that is kept for it.
     let (name_size, name_line, note_size, note_line) = if compact {
         (1.3125, 1.4375, 0.875, 1.0625)
@@ -418,6 +446,9 @@ fn caption(
         Some(colour) => line
             .id(SharedString::from(format!("fleet-mark-{}", machine.id)))
             .w(rems(22.0 / 16.0))
+            // It shows where the keyboard is, also from far away.
+            .min_w(px(10.0))
+            .min_h(px(2.0))
             .bg(colour)
             .test_support()
             .into_any_element(),
@@ -425,9 +456,9 @@ fn caption(
     };
     v_flex()
         .absolute()
-        .left(rems((size.width - CAPTION_WIDTH) * 0.5 / 16.0))
+        .left_0()
         .bottom_0()
-        .w(rems(CAPTION_WIDTH / 16.0))
+        .w_full()
         .h(rems(CAPTION / 16.0))
         .pt(rems(if compact { 0.0 } else { 4.0 / 16.0 }))
         .items_center()
@@ -546,7 +577,7 @@ mod tests {
     fn every_machine_fits_its_column_and_its_wires_go_in_behind_it() {
         for kind in Kind::ALL {
             let size = hardware::size(kind);
-            assert!(size.width as f32 <= COLUMN_WIDTH);
+            assert!(size.width as f32 <= WIDTH);
             assert!(size.entry >= size.width * -0.5 - 0.01 && size.exit <= size.width * 0.5 + 0.01);
             assert!(size.exit - size.entry > f64::from(UNDER_THE_CASE) * 2.0);
         }

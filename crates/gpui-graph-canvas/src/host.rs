@@ -113,7 +113,7 @@ pub trait GraphCanvasHost: Sized + 'static {
     /// Notify the host when the user selects or clears a placement on the canvas.
     fn select_placement(&mut self, _placement_id: Option<PlacementId>, _cx: &mut Context<Self>) {}
 
-    /// Open a node's main detail or editor (Enter on a focused node).
+    /// Open a node's main detail or editor (Enter on a focused node, or a double-click).
     fn activate_placement(
         &mut self,
         _placement_id: &PlacementId,

@@ -338,7 +338,7 @@ pub fn fit(machine: &Machine, job: &Job) -> Fit {
         if settled.is_none() {
             unknown.push(match reading {
                 Some(reading) if reading.is_estimate() => format!("{what} estimated"),
-                Some(reading) => format!("{what} read {}", ago(reading.age_s)),
+                Some(reading) => format!("{what} {} old", span(reading.age_s)),
                 None => format!("{what} unknown"),
             });
         }
@@ -592,9 +592,13 @@ pub fn held(value: f32) -> String {
 }
 
 pub fn ago(seconds: u32) -> String {
+    format!("{} ago", span(seconds))
+}
+
+fn span(seconds: u32) -> String {
     match seconds {
-        0..60 => format!("{seconds} s ago"),
-        60..3600 => format!("{} min ago", seconds / 60),
-        _ => format!("{} h ago", seconds / 3600),
+        0..60 => format!("{seconds} s"),
+        60..3600 => format!("{} min", seconds / 60),
+        _ => format!("{} h", seconds / 3600),
     }
 }

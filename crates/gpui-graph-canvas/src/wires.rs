@@ -79,6 +79,7 @@ pub struct ResolvedWire {
     pub connection_id: ConnectionId,
     pub from: PortRef,
     pub to: PortRef,
+    /// From the edge of one node to the edge of the other.
     pub route: WireRoute,
     /// Where the label was placed, if it is showing.
     pub label: Option<CanvasRect>,
@@ -86,6 +87,8 @@ pub struct ResolvedWire {
     pub ports_measured: bool,
     /// What is drawn, when another wire already draws the trunk they share.
     branch: Option<WireRoute>,
+    /// How much further it goes on inside its nodes, to sockets that are not on the edge.
+    depths: (f32, f32),
     style: EdgePresentationStyle,
     decoration: EdgeDecoration,
 }
@@ -94,6 +97,26 @@ impl ResolvedWire {
     /// Whether the resolved connection draws an arrowhead at the receiving port.
     pub fn has_arrow(&self) -> bool {
         self.decoration.arrow
+    }
+
+    /// The whole line from socket to socket, also where it runs underneath its own nodes.
+    pub fn from_socket_to_socket(&self) -> WireRoute {
+        self.extended(&self.route)
+    }
+
+    fn extended(&self, route: &WireRoute) -> WireRoute {
+        let inwards = |port: &PortRef, depth: f32| match port.key.is_incoming() {
+            true => depth,
+            false => -depth,
+        };
+        let (from, to) = self.depths;
+        // A branch begins on its trunk instead of at a socket.
+        let from = if route.start == self.route.start {
+            from
+        } else {
+            0.0
+        };
+        extended(route, inwards(&self.from, from), inwards(&self.to, to))
     }
 }
 
@@ -278,37 +301,51 @@ fn on_screen(
             },
         }
     });
-    WireRoute {
+    levelled(WireRoute {
         start: from.point,
         segments: segments.collect(),
-    }
+    })
 }
 
-/// Let a route begin and end that much further inside its nodes.
-fn extended(
-    mut route: WireRoute,
-    from: WireEnd,
-    from_depth: f32,
-    to: WireEnd,
-    to_depth: f32,
-) -> WireRoute {
-    let inwards = |side: PortSide, depth: f32| match side {
-        PortSide::Left => depth,
-        PortSide::Right => -depth,
-    };
-    if from_depth > 0.0 {
+/// Ports are measured in whole pixels, so the lines that lead to them can come out a hair off.
+fn levelled(mut route: WireRoute) -> WireRoute {
+    const HAIR: f32 = 1.5;
+    if let Some(WireSegment::Line(next)) = route.segments.first()
+        && (next.y - route.start.y).abs() <= HAIR
+    {
+        route.start.y = next.y;
+    }
+    if let [.., before, WireSegment::Line(last)] = &mut route.segments[..] {
+        let level = before.end().y;
+        if (last.y - level).abs() <= HAIR {
+            last.y = level;
+        }
+    }
+    route
+}
+
+/// `route` with its start and its end moved sideways into its nodes, by level lines.
+fn extended(route: &WireRoute, from: f32, to: f32) -> WireRoute {
+    let mut route = route.clone();
+    let is_level = |a: CanvasPoint, b: CanvasPoint| (a.y - b.y).abs() < 0.01;
+    if from != 0.0 {
         let edge = route.start;
-        route.start.x += inwards(from.side, from_depth);
-        if !matches!(route.segments.first(), Some(WireSegment::Line(_))) {
+        route.start.x += from;
+        if !matches!(route.segments.first(), Some(WireSegment::Line(next)) if is_level(edge, *next))
+        {
             route.segments.insert(0, WireSegment::Line(edge));
         }
     }
-    if to_depth > 0.0 {
-        let mut end = route.end();
-        end.x += inwards(to.side, to_depth);
+    if to != 0.0 {
+        let edge = route.end();
+        let socket = CanvasPoint::new(edge.x + to, edge.y);
+        let before = match route.segments[..] {
+            [.., before, _] => before.end(),
+            _ => route.start,
+        };
         match route.segments.last_mut() {
-            Some(WireSegment::Line(last)) => *last = end,
-            _ => route.segments.push(WireSegment::Line(end)),
+            Some(WireSegment::Line(last)) if is_level(before, edge) => *last = socket,
+            _ => route.segments.push(WireSegment::Line(socket)),
         }
     }
     route
@@ -421,13 +458,6 @@ impl WireLabelLayer {
                     (on_screen(route, scale, camera, from, to), None)
                 }
             };
-            let route = extended(
-                route,
-                from,
-                frame.depth(&spec.from),
-                to,
-                frame.depth(&spec.to),
-            );
             resolved.push(ResolvedWire {
                 connection_id: spec.connection_id.clone(),
                 from: spec.from.clone(),
@@ -436,6 +466,7 @@ impl WireLabelLayer {
                 label: None,
                 ports_measured,
                 branch,
+                depths: (frame.depth(&spec.from), frame.depth(&spec.to)),
                 style: spec.style.clone(),
                 decoration: spec.decoration,
             });
@@ -449,14 +480,14 @@ impl WireLabelLayer {
                 .link
                 .placed
                 .as_ref()
-                .and_then(|port| frame.attach(port, spec.fallback_y))
-                .map(|(WireEnd { point, side }, _)| {
-                    let outward = match side {
-                        PortSide::Left => -stub,
-                        PortSide::Right => stub,
+                .and_then(|port| Some((frame.attach(port, spec.fallback_y)?.0, frame.depth(port))))
+                .map(|(WireEnd { point, side }, depth)| {
+                    let (outward, depth) = match side {
+                        PortSide::Left => (-stub, -depth),
+                        PortSide::Right => (stub, depth),
                     };
                     WireRoute {
-                        start: point,
+                        start: CanvasPoint::new(point.x - depth, point.y),
                         segments: vec![WireSegment::Line(CanvasPoint::new(
                             point.x + outward,
                             point.y,
@@ -529,10 +560,11 @@ impl WireLabelLayer {
             let (width, height) = measure(&mut label, window, cx);
             let (start, end) = (stub.start, stub.end());
             // Above the stub and clear of the node it hangs from.
+            let reach = STUB_LENGTH * self.scale;
             let x = if end.x < start.x {
-                start.x - gap * 2.0 - width
+                end.x + reach - gap * 2.0 - width
             } else {
-                start.x + gap * 2.0
+                end.x - reach + gap * 2.0
             };
             let mut spot = CanvasRect::new(x, end.y - height - gap, width, height);
             while let Some(other) = taken.iter().find(|r| r.intersects_with_gap(&spot, 0.0)) {
@@ -759,12 +791,12 @@ pub(crate) fn paint_wires(
     let mut wires: Vec<&ResolvedWire> = frame
         .wires
         .iter()
-        .filter(|wire| in_view(&wire.route, Some(view)))
+        .filter(|wire| in_view(&wire.from_socket_to_socket(), Some(view)))
         .collect();
     // Among wires that matter equally, a branch goes over the trunk it grows out of.
     wires.sort_by_key(|wire| (wire.decoration.emphasis, wire.branch.is_some()));
     for wire in wires {
-        let route = wire.branch.as_ref().unwrap_or(&wire.route);
+        let route = &wire.extended(wire.branch.as_ref().unwrap_or(&wire.route));
         let strong = wire.decoration.emphasis == EdgeEmphasis::Active;
         let arrow = wire
             .has_arrow()
@@ -786,7 +818,7 @@ pub(crate) fn paint_wires(
         if let Some(length) = arrow {
             let approach = if wire.to.key.is_incoming() { 1.0 } else { -1.0 };
             paint_arrow(
-                wire.route.end(),
+                route.end(),
                 approach,
                 length,
                 wire.style.stroke_color,
@@ -837,7 +869,12 @@ fn stroke(
                 } else {
                     route.segments[ix - 1].end().x
                 };
-                builder.line_to(at(trim(to, from_x)));
+                let mut tip = trim(to, from_x);
+                // An arrowhead can be longer than the line that leads to it.
+                if (tip.x - from_x).signum() != (to.x - from_x).signum() {
+                    tip.x = from_x;
+                }
+                builder.line_to(at(tip));
             }
             WireSegment::Cubic { first, second, to } => {
                 builder.cubic_bezier_to(at(trim(to, second.x)), at(first), at(second));
@@ -864,4 +901,67 @@ fn paint_arrow(tip: CanvasPoint, approach: f32, length: f32, color: Hsla, window
 
 pub(crate) fn record_node(frame: &SharedFrame, id: gpui_graph::PlacementId, b: Bounds<Pixels>) {
     frame.borrow_mut().nodes.insert(id, canvas_rect(b));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(points: &[(f32, f32)]) -> WireRoute {
+        let at = |(x, y): (f32, f32)| CanvasPoint::new(x, y);
+        WireRoute {
+            start: at(points[0]),
+            segments: points[1..]
+                .iter()
+                .map(|p| WireSegment::Line(at(*p)))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_hair_off_level_is_level() {
+        let nearly = levelled(line(&[(0.0, 50.0), (90.0, 51.0)]));
+        assert_eq!(nearly, line(&[(0.0, 51.0), (90.0, 51.0)]));
+        let elbow = [(0.0, 9.0), (40.0, 10.0), (40.0, 80.0), (90.0, 79.0)];
+        let elbow = levelled(line(&elbow));
+        assert_eq!(
+            elbow,
+            line(&[(0.0, 10.0), (40.0, 10.0), (40.0, 80.0), (90.0, 80.0)])
+        );
+        let slope = line(&[(0.0, 50.0), (90.0, 60.0)]);
+        assert_eq!(levelled(slope.clone()), slope);
+    }
+
+    #[test]
+    fn a_wire_goes_on_level_inside_its_nodes() {
+        let level = line(&[(100.0, 50.0), (300.0, 50.0)]);
+        assert_eq!(extended(&level, 0.0, 0.0), level);
+        assert_eq!(
+            extended(&level, -30.0, 20.0),
+            line(&[(70.0, 50.0), (320.0, 50.0)])
+        );
+        let steep = line(&[(100.0, 50.0), (100.0, 150.0), (300.0, 150.0), (300.0, 80.0)]);
+        assert_eq!(
+            extended(&steep, -30.0, 20.0),
+            line(&[
+                (70.0, 50.0),
+                (100.0, 50.0),
+                (100.0, 150.0),
+                (300.0, 150.0),
+                (300.0, 80.0),
+                (320.0, 80.0),
+            ]),
+            "a line up or down stays one"
+        );
+        let mut curve = level;
+        curve.segments = vec![WireSegment::Cubic {
+            first: CanvasPoint::new(150.0, 50.0),
+            second: CanvasPoint::new(250.0, 90.0),
+            to: CanvasPoint::new(300.0, 90.0),
+        }];
+        let longer = extended(&curve, -30.0, 20.0);
+        assert_eq!(longer.segments.len(), 3);
+        assert_eq!(longer.segments[1], curve.segments[0]);
+        assert_eq!(longer.end(), CanvasPoint::new(320.0, 90.0));
+    }
 }

@@ -1,7 +1,7 @@
 //! What the pointer and keyboard do on the canvas, after React Flow.
 //!
 //! - Drag a node to move it, by the part [`DragBy`] names, or the plane to pan. Near an edge the camera follows a dragged node.
-//! - Click the plane to clear the selection, double-click it to zoom in.
+//! - Click the plane to clear the selection, double-click it to zoom in. Double-click a node to open it.
 //! - Shift-drag draws a selection box. Shift- or ⌘-click adds and removes nodes, and dragging or
 //!   nudging one of them moves them all.
 //! - A press becomes a drag only once it has moved, so a click never nudges anything.
@@ -213,6 +213,13 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             window.prevent_default();
         }
         if !drag {
+            return;
+        }
+        if event.click_count == 2 {
+            let host = self.host.clone();
+            host.update(cx, |host, cx| {
+                host.activate_placement(placement_id, window, cx);
+            });
             return;
         }
         let at = self.local_viewport_point(event.position);

@@ -37,10 +37,10 @@ pub const MOST_RUNS: usize = 1500;
 pub const MOST_MACHINES: usize = 500;
 /// Clear of the margin the graph keeps around its origin, so no card is moved.
 const ORIGIN: f32 = 48.0;
-const QUEUE_GAP: f32 = 124.0;
+const QUEUE_GAP: f32 = 109.0;
 const RUN_GAP: f32 = 72.0;
 const MACHINES_X: f32 = ORIGIN + QUEUE_WIDTH + QUEUE_GAP;
-const MACHINES_MIDDLE: f32 = MACHINES_X + machine::COLUMN_WIDTH * 0.5;
+const MACHINES_MIDDLE: f32 = MACHINES_X + machine::WIDTH * 0.5;
 /// From the middle of a machine to its runs.
 const TO_RUNS: f32 = 172.0;
 const RUNS_X: f32 = MACHINES_MIDDLE + TO_RUNS;
@@ -272,6 +272,8 @@ impl FleetHost {
             .pointed_at
             .take()
             .filter(|id| self.fleet.machine(id).is_some());
+        let fleet = &self.fleet;
+        self.lifts.retain(|id, _| fleet.machine(id).is_some());
         let waits = |id: &String| self.fleet.queue.iter().any(|job| job.id == *id);
         self.chosen_job = self.chosen_job.take().filter(waits);
         let previewed = previewed.filter(waits);
@@ -392,21 +394,12 @@ impl FleetHost {
 
     /// Find room for what is new. Every card that is already there stays exactly where it is.
     /// `rehomed` are runs that now live on another machine, which go to stand beside it. `kinds` is
-    /// what each machine was until now: another device takes its place around the same middle.
+    /// what each machine was until now.
     fn make_room(&mut self, rehomed: &BTreeSet<String>, kinds: &BTreeMap<String, Kind>) {
+        self.swap_devices(kinds);
         let fleet = self.fleet.clone();
         for machine in &fleet.machines {
-            let subject = Subject::Machine(machine.id.clone());
-            let known = self.position_of(subject.clone()).map(|at| {
-                let was = kinds.get(&machine.id).copied().unwrap_or(machine.kind);
-                if was == machine.kind {
-                    return at;
-                }
-                // It keeps its height for the wires, unless it is now too big for the gap.
-                let wanted = machine::around(machine.kind, machine::middle(was, at));
-                let space = machine::space(machine.kind, wanted);
-                nearest_room(space, &self.occupied(Some(&subject)), COLUMN)
-            });
+            let known = self.position_of(Subject::Machine(machine.id.clone()));
             let position = known.unwrap_or_else(|| {
                 let below = fleet
                     .machines
@@ -432,6 +425,55 @@ impl FleetHost {
             let known = self.position_of(subject.clone()).filter(|_| stays);
             let position = known.unwrap_or_else(|| self.room_beside_machine(run, &subject));
             self.place_run(run, position);
+        }
+    }
+
+    /// Another device takes its place around the same middle, so that its wires stay level. One that
+    /// is now too big for the gap goes to the nearest one in its column, with its runs and queue.
+    fn swap_devices(&mut self, kinds: &BTreeMap<String, Kind>) {
+        let fleet = self.fleet.clone();
+        let mut swapped = Vec::new();
+        // All of them first. What has become smaller makes room for what has grown.
+        for machine in &fleet.machines {
+            let subject = Subject::Machine(machine.id.clone());
+            if let Some(was) = kinds.get(&machine.id).filter(|was| **was != machine.kind)
+                && let Some(at) = self.position_of(subject.clone())
+            {
+                let at = machine::around(machine.kind, machine::middle(*was, at));
+                self.place_machine(machine, at);
+                swapped.push((machine, subject));
+            }
+        }
+        for (machine, subject) in swapped {
+            let from = self.position_of(subject.clone()).expect("just placed");
+            // Queues find their own way around the cards afterwards.
+            let taken = self.cards(|other| *other != subject);
+            // No column aside is near enough.
+            let to = nearest_room(machine::space(machine.kind, from), &taken, f32::MAX);
+            if to == from {
+                continue;
+            }
+            let before = self.reach_of_machine(&machine.id);
+            self.place_machine(machine, to);
+            if let (Some(before), Some(after)) = (before, self.reach_of_machine(&machine.id)) {
+                self.queues.carry(&machine.id, &before, &after);
+            }
+            let along: Vec<_> = fleet
+                .runs_on(&machine.id)
+                .filter_map(|run| {
+                    let subject = Subject::Run(run.id.clone());
+                    let card = self.placement_of(subject.clone())?;
+                    let at = self.position_of(subject.clone())?;
+                    (!self.moved.contains(card)).then_some((run, subject, at))
+                })
+                .collect();
+            let mut taken = self.cards(|other| !along.iter().any(|(_, run, _)| run == other));
+            for (run, subject, at) in along {
+                let at = CanvasPoint::new(at.x, at.y + to.y - from.y);
+                let at = nearest_room(self.space_of(&subject, at), &taken, COLUMN);
+                taken.push(self.space_of(&subject, at));
+                self.place_run(run, at);
+            }
         }
     }
 
@@ -468,20 +510,24 @@ impl FleetHost {
         )
     }
 
-    /// The space every card has to itself, apart from `except`.
-    fn occupied(&self, except: Option<&Subject>) -> Vec<CanvasRect> {
+    /// The space every card has to itself, for the ones that are `wanted`.
+    fn cards(&self, wanted: impl Fn(&Subject) -> bool) -> Vec<CanvasRect> {
         self.base()
             .placements
             .iter()
             .filter_map(|placement| {
                 let subject = self.subjects.get(&placement.placement_id)?;
-                (Some(subject) != except).then(|| self.space_of(subject, placement.position))
+                wanted(subject).then(|| self.space_of(subject, placement.position))
             })
-            .chain(
-                self.queues
-                    .footprints(|machine| self.reach_of_machine(machine)),
-            )
             .collect()
+    }
+
+    /// The space that is taken by cards, apart from `except`, and by open queues.
+    fn occupied(&self, except: Option<&Subject>) -> Vec<CanvasRect> {
+        let mut taken = self.cards(|subject| Some(subject) != except);
+        let queues = &self.queues;
+        taken.extend(queues.footprints(|machine| self.reach_of_machine(machine)));
+        taken
     }
 
     fn kind_of(&self, machine: &str) -> Kind {
@@ -494,15 +540,8 @@ impl FleetHost {
     fn reach_of_machine(&self, machine: &str) -> Option<CanvasRect> {
         let at = self.position_of(Subject::Machine(machine.into()))?;
         let kind = self.fleet.machine(machine)?.kind;
-        let middle = machine::middle(kind, at);
-        // As wide as the column, so that queues turn on one line, clear of the names.
-        let (width, height) = (machine::COLUMN_WIDTH, machine::port(kind) * 2.0);
-        Some(CanvasRect::new(
-            middle.x - width * 0.5,
-            middle.y - height * 0.5,
-            width,
-            height,
-        ))
+        let height = machine::port(kind) * 2.0;
+        Some(CanvasRect::new(at.x, at.y, machine::WIDTH, height))
     }
 
     /// Give every open queue the builds it has now, and room that is still free.
@@ -611,6 +650,13 @@ impl FleetHost {
         self.queues.is_moving()
             || self.lifts.keys().any(|id| !wanted.contains(id.as_str()))
             || wanted.iter().any(|id| self.lift_of(id) != Lift::UP)
+    }
+
+    /// The machines with a part that is on its way.
+    pub fn machines_in_motion(&self) -> BTreeSet<String> {
+        let mut all = self.lifts.clone();
+        all.retain(|_, lift| *lift != Lift::UP);
+        all.into_keys().collect()
     }
 
     pub fn point_at(&mut self, machine: &str, inside: bool, cx: &mut Context<Self>) {
