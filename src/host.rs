@@ -131,6 +131,8 @@ pub struct FleetHost {
     /// The canvas with the open build queues on it, while there are any.
     drawing: Option<CanvasRecord>,
     lights: Lights,
+    /// Counts everything but moves.
+    looks: u64,
 }
 
 impl FleetHost {
@@ -161,12 +163,19 @@ impl FleetHost {
             queue_in_hand: None,
             drawing: None,
             lights: Lights::default(),
+            looks: 0,
         };
         host.fleet.runs.truncate(MOST_RUNS);
         host.judge();
         host.arrange_afresh();
         host.relight();
         host
+    }
+
+    /// Something other than a place changed.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.looks += 1;
+        cx.notify();
     }
 
     fn judge(&mut self) {
@@ -320,7 +329,7 @@ impl FleetHost {
             self.preview_job(&id);
         }
         self.relight();
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Queue, machines and runs in three columns, as if nobody had seen the fleet before. Runs are
@@ -516,7 +525,7 @@ impl FleetHost {
             self.arrange_queues();
         }
         self.relight();
-        cx.notify();
+        self.changed(cx);
     }
 
     /// The machine a command about "this machine" means.
@@ -840,7 +849,7 @@ impl FleetHost {
         }
         self.view = view;
         self.relight();
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Step out one level: run, machine, fleet. Then clear a preview. `false` when already out.
@@ -855,7 +864,7 @@ impl FleetHost {
             View::Fleet if self.preview.is_some() => {
                 self.clear_preview();
                 self.relight();
-                cx.notify();
+                self.changed(cx);
             }
             View::Fleet if !self.in_history => {
                 let Some(machine) = self.queue_in_hand().map(str::to_owned) else {
@@ -874,7 +883,7 @@ impl FleetHost {
         self.chosen_job = Some(id.into());
         self.preview_job(id);
         self.relight();
-        cx.notify();
+        self.changed(cx);
     }
 
     /// The job a preview is about, or would be.
@@ -895,7 +904,7 @@ impl FleetHost {
             self.preview_job(&id);
         }
         self.relight();
-        cx.notify();
+        self.changed(cx);
     }
 
     fn preview_job(&mut self, id: &str) {
@@ -1053,7 +1062,7 @@ impl GraphCanvasHost for FleetHost {
             self.relight();
         }
         self.selected = placement_id;
-        cx.notify();
+        self.changed(cx);
     }
 
     fn activate_placement(
@@ -1150,6 +1159,10 @@ impl GraphCanvasHost for FleetHost {
             Subject::Build(..) => (BUILD_WIDTH, BUILD_HEIGHT),
         };
         Some(MeasuredNodeSize { width, height })
+    }
+
+    fn looks(&self, _: &App) -> Option<u64> {
+        Some(self.looks)
     }
 
     fn captions(&self, _: &App) -> Vec<CanvasCaption> {

@@ -127,9 +127,8 @@ pub fn from_board(board: &Value) -> Option<Vec<Build>> {
                         _ => key.clone(),
                     };
                     // Two cards must never share an identity, whatever the board says.
-                    if !used.insert(id.clone()) {
+                    while !used.insert(id.clone()) {
                         id = format!("{id}#{row}");
-                        used.insert(id.clone());
                     }
                     id
                 },

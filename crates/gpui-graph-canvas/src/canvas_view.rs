@@ -31,8 +31,8 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Bounds, BoxShadow, ContentMask, Context, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
-    Point, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
-    canvas, div, fill, point, prelude::FluentBuilder as _, px, rems, size,
+    Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled, Subscription,
+    Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, rems, size,
 };
 
 use crate::gestures::{DragBy, Press, ScrollGesture, ZoomMotion};
@@ -46,7 +46,7 @@ use crate::scaled::scaled;
 use crate::sheet::CanvasPalette;
 use crate::wires::{
     EdgeEmphasis, ResolvedWire, RouteMemory, UnresolvedLink, UnresolvedSpec, WireLabelLayer,
-    WireSpec, paint_wires, record_node,
+    WireSpec, paint_wires, record_node, rounding,
 };
 
 /// When the expanded workspace shows its corner minimap.
@@ -126,17 +126,21 @@ pub struct GraphCanvasView<H: GraphCanvasHost> {
     node_focus_radius_rems: Option<f32>,
     frame: SharedFrame,
     routes: Rc<RefCell<RouteMemory>>,
-    /// Nodes drawn in full since they last changed size, with the ports they were drawn with.
-    drawn: BTreeMap<PlacementId, BTreeSet<PortKey>>,
+    /// Nodes drawn in full since anything about them could have changed.
+    drawn: BTreeMap<PlacementId, Drawn>,
     /// Where the ports of nodes outside the view are, relative to their node.
     resting: BTreeMap<PlacementId, Vec<RestingPort>>,
-    detail: Option<SemanticDetailLevel>,
+    /// What every node in `drawn` was drawn under.
+    looks: Option<Looks>,
+    host_changes: u64,
     nodes_drawn: usize,
     shown: Vec<PlacementId>,
     /// The node [`Self::focus_placement`] is about to focus.
     expected_focus: Option<PlacementId>,
     surface_bounds: Option<Bounds<Pixels>>,
     pub(crate) viewport_bounds: Option<Bounds<Pixels>>,
+    /// The window's size when the viewport was measured.
+    window_size: Size<Pixels>,
     bottom_overlay_bounds: Option<Bounds<Pixels>>,
     pub(crate) last_layout: Option<ResolvedCanvasLayout>,
     /// Every selected node while there are several, the host's own among them.
@@ -149,7 +153,10 @@ pub struct GraphCanvasView<H: GraphCanvasHost> {
 
 impl<H: GraphCanvasHost> GraphCanvasView<H> {
     pub fn new(host: Entity<H>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&host, |_, _, cx| cx.notify());
+        let sub = cx.observe(&host, |view, _, cx| {
+            view.host_changes += 1;
+            cx.notify();
+        });
         let away = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
                 view.release(false, cx);
@@ -175,12 +182,14 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             routes: Rc::default(),
             drawn: BTreeMap::new(),
             resting: BTreeMap::new(),
-            detail: None,
+            looks: None,
+            host_changes: 0,
             nodes_drawn: 0,
             shown: Vec::new(),
             expected_focus: None,
             surface_bounds: None,
             viewport_bounds: None,
+            window_size: Size::default(),
             bottom_overlay_bounds: None,
             last_layout: None,
             selection: BTreeSet::new(),
@@ -201,11 +210,13 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
 
     pub fn set_design_profile(&mut self, profile: DesignProfile, cx: &mut Context<Self>) {
         self.profile = profile;
+        self.drawn.clear();
         cx.notify();
     }
 
     pub fn set_chrome(&mut self, chrome: CanvasChrome, cx: &mut Context<Self>) {
         self.chrome = chrome;
+        self.drawn.clear();
         cx.notify();
     }
 
@@ -221,6 +232,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             _ => DesignProfile::compact_task(),
         };
         self.profile = next;
+        self.drawn.clear();
         cx.notify();
     }
 
@@ -230,6 +242,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         cx: &mut Context<Self>,
     ) {
         self.node_presenters.register(presenter);
+        self.drawn.clear();
         cx.notify();
     }
 
@@ -846,18 +859,29 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
     ) -> bool {
         /// Shadows and sockets reach beyond a node, and the next frame of a pan should be ready.
         const MARGIN: f32 = 64.0;
+        /// How far the camera can close in before measurements in device pixels are too coarse.
+        const CLOSER: f32 = 1.5;
         let Some(view) = self.viewport_bounds else {
             return false;
         };
         // Until it has been drawn as it is now, there is no telling its size and ports.
-        if !self.measured_nodes.contains_key(placement_id)
-            || self.drawn.get(placement_id) != Some(connected)
-            || self.is_dragged(placement_id)
-        {
+        let known = self.measured_nodes.contains_key(placement_id)
+            && self.drawn.get(placement_id).is_some_and(|drawn| {
+                drawn.connected == *connected && self.transform.zoom <= drawn.zoom * CLOSER
+            });
+        if !known || self.is_dragged(placement_id) {
             return false;
         }
         let on_screen = self.on_screen(placement_id, rect, cx);
-        let view = CanvasRect::new(0.0, 0.0, view.size.width.into(), view.size.height.into());
+        // The viewport was measured in the last frame, and the window may be larger by now.
+        let grown = |now: Pixels, then: Pixels| f32::from(now - then).max(0.0);
+        let window_size = window.viewport_size();
+        let view = CanvasRect::new(
+            0.0,
+            0.0,
+            f32::from(view.size.width) + grown(window_size.width, self.window_size.width),
+            f32::from(view.size.height) + grown(window_size.height, self.window_size.height),
+        );
         if on_screen.intersects_with_gap(&view, MARGIN * 2.0) {
             return false;
         }
@@ -986,7 +1010,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             div()
                 .id(drag_id(&pid))
                 .w_full()
-                .h(px(10.0))
+                .h(px(10.0 * zoom))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -994,7 +1018,13 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     node.begin_drag(event, window, cx);
                 })
-                .child(div().w(px(28.0)).h(px(3.0)).rounded_full().bg(grip_color))
+                .child(
+                    div()
+                        .w(px(28.0 * zoom))
+                        .h(px(3.0 * zoom))
+                        .rounded_full()
+                        .bg(grip_color),
+                )
                 .test_support()
         });
         let frame = Rc::clone(&self.frame);
@@ -1029,11 +1059,12 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                     width: f32::from(bounds.size.width) / zoom,
                     height: f32::from(bounds.size.height) / zoom,
                 };
+                let rounding = rounding(zoom, window);
                 view.update(cx, |view, cx| {
-                    let previous = view.measured_nodes.insert(measured_id, measured);
-                    let settled = previous.is_some_and(|p| {
-                        (p.width - measured.width).abs() < 1.0
-                            && (p.height - measured.height).abs() < 1.0
+                    let known = view.measured_nodes.insert(measured_id, measured);
+                    let settled = known.is_some_and(|known| {
+                        (known.width - measured.width).abs() < rounding
+                            && (known.height - measured.height).abs() < rounding
                     });
                     if !settled {
                         // Neighbours are placed from this height, so lay them out again.
@@ -1238,11 +1269,16 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
             },
         );
         self.forget_absent_nodes(canvas_rec);
-        if self.detail != Some(resolved.detail_level) {
+        let looks = Looks {
+            detail: resolved.detail_level,
+            host: self.host.read(cx).looks(cx).unwrap_or(self.host_changes),
+            rem_size: window.rem_size(),
+            font: cx.theme().font_family.clone(),
+        };
+        if self.looks.as_ref() != Some(&looks) {
             // Nodes may have another height now, which only drawing them tells.
-            self.detail = Some(resolved.detail_level);
+            self.looks = Some(looks);
             self.drawn.clear();
-            self.resting.clear();
         }
         self.nodes_drawn = 0;
         let mut ports_before = None;
@@ -1270,7 +1306,11 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                     return self.rest(pid, &rect, window, cx);
                 }
                 self.resting.remove(pid);
-                self.drawn.insert(pid.clone(), connected.clone());
+                let drawn = Drawn {
+                    connected: connected.clone(),
+                    zoom: self.transform.zoom,
+                };
+                self.drawn.insert(pid.clone(), drawn);
                 self.nodes_drawn += 1;
                 let node = PlacedNode {
                     placement,
@@ -1437,6 +1477,21 @@ pub struct FrameWork {
     pub routes_found: usize,
 }
 
+/// A node as it was last drawn.
+struct Drawn {
+    connected: BTreeSet<PortKey>,
+    zoom: f32,
+}
+
+/// What the size and ports of every node depend on.
+#[derive(PartialEq)]
+struct Looks {
+    detail: SemanticDetailLevel,
+    host: u64,
+    rem_size: Pixels,
+    font: SharedString,
+}
+
 /// One placement about to be drawn, with the ports its connections use.
 struct PlacedNode<'a> {
     placement: &'a CanvasPlacement,
@@ -1600,10 +1655,8 @@ impl<H: GraphCanvasHost> Render for GraphCanvasView<H> {
                             .overflow_hidden()
                             .on_prepaint(move |bounds, window, cx| {
                                 this_vp_b.update(cx, |v, cx| {
-                                    let resized =
-                                        v.viewport_bounds.is_none_or(|b| b.size != bounds.size);
-                                    v.viewport_bounds = Some(bounds);
-                                    if resized {
+                                    v.window_size = window.viewport_size();
+                                    if v.viewport_bounds.replace(bounds) != Some(bounds) {
                                         cx.on_next_frame(window, |_, _, cx| cx.notify());
                                     }
                                 });

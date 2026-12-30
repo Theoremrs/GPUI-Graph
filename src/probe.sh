@@ -112,6 +112,7 @@ signal.alarm(5)
 local = ["--local"] if "--local" in read(tool, "--help") else []
 board = json.loads(read(tool, *local, "--json", "status"))
 running, waiting = board["running"], board["waiting"]
+if not (isinstance(running, list) and isinstance(waiting, list)): raise ValueError
 if len(running) + len(waiting) > 1000: raise ValueError
 def folders(pids):
     if sys.platform.startswith("linux"):
@@ -128,17 +129,18 @@ def folders(pids):
         elif line[0] == "n": found[pid] = line[1:]
     return found
 def launcher(entry):
-    match = re.match(r"sched(\d+)$", str(entry.get("handle")))
+    match = re.fullmatch(r"sched(\d+)", str(entry.get("handle")))
     return match and match.group(1)
 def folder_of(entry):
     folder = entry.get("cwd")
     return folder if isinstance(folder, str) else None
 def repository(url):
     # The last part of the path, never the host in front of it.
-    path = re.sub(r"^\w[\w+.-]*://[^/]*", "", url) if "://" in url else url.split(":", 1)[-1]
+    path = re.sub(r"^\w[\w+.-]*://[^/]*", "", url) if "://" in url else url.partition(":")[2] or url
+    if not re.search(r"[/:]", url): return None
     name = path.rstrip("/").split("/")[-1]
     name = name[:-4] if name.endswith(".git") else name
-    return name if re.match(r"[\w.\- ]{1,60}$", name) else None
+    return name if re.fullmatch(r"[\w.\- ]{1,60}", name) else None
 where, names = {}, {}
 # A name is a kindness. Running out of time for it must not cost the queue.
 signal.alarm(3)
@@ -156,7 +158,7 @@ except TimeoutError: pass
 signal.alarm(0)
 def keep(entry, folder):
     kept = {k: entry[k] for k in ("sequence", "slot") if type(entry.get(k)) is int}
-    if re.match(r"[\w.\-]{1,80}$", str(entry.get("handle", ""))): kept["handle"] = str(entry["handle"])
+    if re.fullmatch(r"[\w.\-]{1,80}", str(entry.get("handle", ""))): kept["handle"] = str(entry["handle"])
     if entry.get("check") == "cargo": kept["check"] = "cargo"
     if entry.get("waiting_for") is not None: kept["waiting_for"] = "disk" if entry["waiting_for"] == "disk" else "other"
     if folder in names: kept["name"] = names[folder]

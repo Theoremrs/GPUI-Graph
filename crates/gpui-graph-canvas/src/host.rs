@@ -118,6 +118,15 @@ pub trait GraphCanvasHost: Sized + 'static {
         None
     }
 
+    /// Counts the changes that could give a node another size or other ports. A node outside the view
+    /// is not drawn, except once after each of these, so that its wires stay where they belong.
+    ///
+    /// Without a count, any notification from the host is taken for such a change. A host that
+    /// leaves moves out of its count lets nodes outside the view rest while one is dragged.
+    fn looks(&self, _cx: &App) -> Option<u64> {
+        None
+    }
+
     /// Headings drawn on the plane behind the nodes, and kept in view by the camera fit.
     fn captions(&self, _cx: &App) -> Vec<CanvasCaption> {
         Vec::new()
@@ -204,7 +213,8 @@ pub trait GraphCanvasHost: Sized + 'static {
     /// [`crate::NodePresenter`] in [`crate::NodePresenterRegistry`] claimed the node.
     ///
     /// Returning `None` uses `gpui-graph-canvas`'s built-in standalone node renderer. A node outside
-    /// the view is not drawn, so this is no place to keep something going.
+    /// the view is not drawn, so this is no place to keep something going. Its size may depend on
+    /// [`HostNodeRenderArgs::detail_level`], but not on the zoom.
     fn render_host_node(
         &mut self,
         _args: &HostNodeRenderArgs<'_>,

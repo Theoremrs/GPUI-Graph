@@ -129,8 +129,11 @@ pub(crate) struct UnresolvedSpec {
 const ARROW_LENGTH: f32 = 6.0;
 const STUB_LENGTH: f32 = 34.0;
 
-/// Measured positions closer than this are the same, apart from rounding to whole device pixels.
-const ROUNDING_PX: f32 = 0.75;
+/// Measurements that differ by less than this many canvas units may be the same length, rounded to
+/// whole device pixels at another place.
+pub(crate) fn rounding(zoom: f32, window: &Window) -> f32 {
+    1.5 / (window.scale_factor() * zoom)
+}
 
 /// A route, with everything it depends on.
 struct KeptRoute {
@@ -146,8 +149,9 @@ struct KeptRoute {
 /// What routes are found from, and the routes, both in canvas units. Neither depends on the camera,
 /// so panning and zooming never change a wire's way, and never cost a search.
 ///
-/// Measurements come in whole device pixels, which would let the camera decide whether there is
-/// just enough room between two cards. So a position is kept until it is off by more than that.
+/// Where a node is comes from the layout and is exact. Its height and ports are measured, in whole
+/// device pixels, which would let the camera decide whether there is just enough room to pass. So
+/// these are kept until they are off by more than that.
 #[derive(Default)]
 pub(crate) struct RouteMemory {
     nodes: BTreeMap<PlacementId, CanvasRect>,
@@ -175,10 +179,8 @@ impl RouteMemory {
         });
         for (id, rect) in nodes {
             let same = |known: &CanvasRect| {
-                (known.x - rect.x).abs() < rounding
-                    && (known.y - rect.y).abs() < rounding
-                    && (known.right() - rect.right()).abs() < rounding
-                    && (known.bottom() - rect.bottom()).abs() < rounding
+                (known.x, known.y, known.width) == (rect.x, rect.y, rect.width)
+                    && (known.height - rect.height).abs() < rounding
             };
             if self.nodes.get(id).is_some_and(same) {
                 continue;
@@ -323,7 +325,7 @@ pub(crate) struct WireLabelLayer {
 }
 
 impl WireLabelLayer {
-    fn route_all(&mut self) {
+    fn route_all(&mut self, rounding: f32) {
         let mut frame = self.frame.borrow_mut();
         // Stronger wires are drawn later and choose label space first.
         self.wires.sort_by_key(|wire| wire.decoration.emphasis);
@@ -338,7 +340,6 @@ impl WireLabelLayer {
             .collect();
 
         let (scale, camera) = (self.scale, self.camera);
-        let rounding = ROUNDING_PX / scale;
         let mut memory = self.memory.borrow_mut();
         memory.update_nodes(&self.nodes, rounding);
         memory.found = 0;
@@ -685,7 +686,7 @@ impl Element for WireLabelLayer {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.route_all();
+        self.route_all(rounding(self.scale, window));
         let rem = window.rem_size() * self.scale;
         window.with_rem_size(Some(rem), |window| self.lay_out_labels(window, cx))
     }

@@ -891,7 +891,19 @@ fn the_probe_passes_on_nothing_it_was_not_meant_to() {
         ],
     });
     assert_eq!(sent, expected);
-    assert!(scheduler_line(&json!({"running": 3}), folder.path()).is_none());
+    let odd = json!({
+        "running": [{"slot": 0, "handle": "sched1\n", "cwd": project("bare", "secret-internal.example")}],
+        "waiting": [],
+    });
+    let sent = scheduler_line(&odd, folder.path());
+    assert_eq!(sent, Some(json!({"running": [{"slot": 0}], "waiting": []})));
+    for board in [
+        json!({"running": 3}),
+        json!({"running": [], "waiting": {}}),
+        json!({"running": "", "waiting": []}),
+    ] {
+        assert!(scheduler_line(&board, folder.path()).is_none(), "{board}");
+    }
 }
 
 #[test]
@@ -904,6 +916,8 @@ fn every_build_has_an_identity_of_its_own() {
         json!({"running": [], "waiting": [
             {"handle": "h", "check": "c", "sequence": 1}, {"handle": "h", "check": "c", "sequence": 2},
             {"handle": "h", "check": "c/1"}]}),
+        json!({"running": [], "waiting": [
+            {"handle": "h", "check": "c#2"}, {"handle": "h", "check": "c"}, {"handle": "h", "check": "c"}]}),
     ];
     for board in boards {
         let builds = from_board(&board).unwrap();

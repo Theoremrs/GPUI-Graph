@@ -582,7 +582,7 @@ fn a_frame_draws_what_can_be_seen_and_finds_only_changed_routes(cx: &mut TestApp
             .read(cx)
             .last_frame_work()
             .routes_found;
-        assert!(moved < wires, "{moved} of {wires}");
+        assert!(0 < moved && moved < wires, "{moved} of {wires}");
         window.pointer_up(at + point(px(12.0), px(30.0)), MouseButton::Left, cx);
     });
 }
@@ -632,13 +632,16 @@ fn assert_nothing_kept_is_wrong(bench: &Bench, step: usize, cx: &mut TestAppCont
     });
     let fresh = look(cx);
     assert_eq!(kept.0.len(), fresh.0.len());
-    for (was, is) in kept
-        .1
-        .iter()
-        .zip(&fresh.1)
-        .chain(kept.2.iter().zip(&fresh.2))
-    {
+    for ((id, was), (_, is)) in kept.0.iter().zip(&fresh.0) {
+        assert_eq!(was.segments.len(), is.segments.len(), "{step}: {id}");
+    }
+    let kept = kept.1.iter().chain(&kept.2);
+    for (was, is) in kept.zip(fresh.1.iter().chain(&fresh.2)) {
         let apart = (was.x - is.x).abs().max((was.y - is.y).abs());
+        // Lines of text are whole pixels high, so a card's height follows the zoom only roughly.
+        let taller = (was.height - is.height).abs();
+        assert!(taller < 1.5 + is.height * 0.04, "{step}: {was:?} {is:?}");
+        assert!((was.width - is.width).abs() < 1.5, "{step}: {was:?} {is:?}");
         assert!(apart < 1.5, "{step}: {was:?} {is:?}");
     }
 }
@@ -703,6 +706,128 @@ fn a_long_restless_session_draws_the_same_as_starting_over(cx: &mut TestAppConte
         assert_nothing_kept_is_wrong(&bench, step, cx);
         bench.rest(cx);
     }
+}
+
+/// Look at the canvas from somewhere else.
+fn camera_to(bench: &Bench, x: f32, y: f32, zoom: f32, cx: &mut TestAppContext) {
+    bench.with(cx, |app, window, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        let there = ViewportTransform::new(x, y, zoom);
+        canvas.update(cx, |canvas, cx| canvas.set_transform(there, cx));
+        window.render_frame(cx);
+        window.render_frame(cx);
+    });
+}
+
+fn put(bench: &Bench, subject: &Subject, at: CanvasPoint, cx: &mut TestAppContext) {
+    let card = bench.card(subject, cx);
+    bench.with(cx, |app, window, cx| {
+        let host = app.read(cx).host().clone();
+        host.update(cx, |host, cx| {
+            let canvas = host.active_canvas_id(cx).unwrap();
+            host.move_placement(&canvas, &card, at, cx);
+        });
+        window.render_frame(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_small_move_counts_from_far_away(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    camera_to(&bench, 100.0, 100.0, gpui_graph::MIN_ZOOM, cx);
+    let home = drawn(&bench, cx);
+    for (step, subject) in ["link-check", "release-notes"].map(run).iter().enumerate() {
+        let at = home[subject];
+        // Half a pixel on the screen, and enough for a straight wire to need a step.
+        for by in [5.0, -4.0] {
+            put(&bench, subject, CanvasPoint::new(at.x, at.y + by), cx);
+            assert_nothing_kept_is_wrong(&bench, step, cx);
+        }
+    }
+
+    // One card moves just far enough to stand in the way of another's wire.
+    let (mini, notes) = (home[&machine(MINI)], run("release-notes"));
+    let y = mini.y + mini.height / 2.0;
+    let far = CanvasPoint::new(mini.right() + 500.0, y - home[&notes].height / 2.0);
+    put(&bench, &notes, far, cx);
+    for by in [2.0, -4.0] {
+        let at = CanvasPoint::new(mini.right() + 140.0, y + by);
+        put(&bench, &run("link-check"), at, cx);
+        assert_nothing_kept_is_wrong(&bench, 9, cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_card_that_changes_outside_the_view_keeps_its_wires(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let everything = drawn(&bench, cx).len();
+    camera_to(&bench, -5000.0, 0.0, 1.0, cx);
+    assert_eq!(work(&bench, cx).nodes_drawn, 0);
+    let mut gone = fleet();
+    let mini = gone.machines.iter_mut().find(|m| m.id == MINI).unwrap();
+    mini.link = Link::Offline { last_seen_s: 700 };
+    refresh_bench(&bench, gone, cx);
+    assert_eq!(work(&bench, cx).nodes_drawn, 0, "only once");
+    assert_nothing_kept_is_wrong(&bench, 0, cx);
+
+    // Moving a card is no such change.
+    work(&bench, cx);
+    put(
+        &bench,
+        &run("link-check"),
+        CanvasPoint::new(900.0, 40.0),
+        cx,
+    );
+    assert_eq!(work(&bench, cx).nodes_drawn, 0);
+    bench.with(cx, |app, window, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        let other = gpui_graph::DesignProfile::spacious_editorial();
+        canvas.update(cx, |canvas, cx| canvas.set_design_profile(other, cx));
+        window.render_frame(cx);
+        let drawn = canvas.read(cx).last_frame_work().nodes_drawn;
+        assert_eq!(drawn, everything, "a profile sizes every node");
+    });
+}
+
+#[gpui_kit::test]
+fn a_card_with_a_grip_keeps_its_ports_at_every_zoom(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.with(cx, |app, _, cx| {
+        let canvas = app.read(cx).canvas().clone();
+        canvas.update(cx, |canvas, cx| {
+            let chrome = gpui_graph_canvas::CanvasChrome {
+                drag_by: gpui_graph_canvas::DragBy::Grip,
+                focusable_nodes: true,
+                ..Default::default()
+            };
+            canvas.set_chrome(chrome, cx);
+        });
+    });
+    camera_to(&bench, 0.0, 0.0, 1.0, cx);
+    for (step, zoom) in [1.0, 1.4, 2.0].into_iter().enumerate() {
+        camera_to(&bench, -5000.0, 0.0, zoom, cx);
+        assert_nothing_kept_is_wrong(&bench, step, cx);
+        camera_to(&bench, -5000.0, 0.0, 1.0, cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_larger_window_is_filled_at_once(cx: &mut TestAppContext) {
+    let bench = Bench::open((600.0, 600.0), cx);
+    camera_to(&bench, 100.0, 0.0, 1.0, cx);
+    let before = work(&bench, cx).nodes_drawn;
+    let count = |app: &Entity<FleetApp>, cx: &App| {
+        app.read(cx).canvas().read(cx).last_frame_work().nodes_drawn
+    };
+    cx.simulate_window_resize(bench.window, size(px(WIDE.0), px(WIDE.1)));
+    bench.with(cx, |app, window, cx| {
+        let at_once = count(app, cx);
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        assert!(before < at_once, "{before} and {at_once}");
+        assert_eq!(at_once, count(app, cx));
+    });
 }
 
 #[gpui_kit::test]
