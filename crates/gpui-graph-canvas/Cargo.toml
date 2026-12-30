@@ -3,14 +3,20 @@ name = "gpui-graph-canvas"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
-description = "Reusable, Platinum-independent native GPUI spatial graph canvas with consumer node/edge presentation registries, composable design profiles, pan/zoom/drag, and persistent corner minimap."
+description = "Reusable, native GPUI spatial graph canvas with consumer node/edge presentation registries, composable design profiles, pan/zoom/drag, and persistent corner minimap."
 
 [lints]
 workspace = true
 
+[features]
+default = ["fast"]
+fast = ["gpui-kit/gpui-fast"]
+upstream = ["gpui-kit/gpui-pre"]
+
 [dependencies]
-gpui-graph-workbench.workspace = true
+gpui-graph.workspace = true
 gpui-kit.workspace = true
 
 [dev-dependencies]

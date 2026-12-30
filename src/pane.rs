@@ -20,7 +20,7 @@ impl FleetHost {
     pub fn pane(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let machine = self.open_machine()?;
         let run = match self.view() {
-            View::Run(id) => self.fleet.run(id),
+            View::Run(id) => self.fleet.run(&id),
             _ => None,
         };
         let body = match run {
@@ -53,9 +53,9 @@ impl FleetHost {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let palette = CanvasPalette::of(cx);
-        let id = machine.id;
+        let id = machine.id.clone();
         let step =
-            |key: &'static str, label: SharedString| Button::new(key).xsmall().ghost().label(label);
+            |key: &'static str, label: SharedString| Button::new(key).small().ghost().label(label);
         h_flex()
             .h(rems(2.0))
             .flex_shrink_0()
@@ -63,19 +63,27 @@ impl FleetHost {
             .gap(rems(0.125))
             .text_color(palette.ink_muted)
             .child(
-                step("fleet-back", "Fleet".into())
-                    .icon(IconName::ArrowLeft)
-                    .tooltip("Back to the fleet")
-                    .on_click(cx.listener(|host, _, _, cx| host.open(View::Fleet, cx))),
+                step(
+                    "fleet-back",
+                    if self.history().is_some() {
+                        "History"
+                    } else {
+                        "Fleet"
+                    }
+                    .into(),
+                )
+                .icon(IconName::ArrowLeft)
+                .tooltip("Back to the fleet")
+                .on_click(cx.listener(|host, _, _, cx| host.open(View::Fleet, cx))),
             )
             .when(run.is_some(), |trail| {
                 trail
                     .child(Icon::new(IconName::ChevronRight).size(rems(0.6875)))
                     .child(
-                        step("fleet-back-machine", machine.name.into())
+                        step("fleet-back-machine", machine.name.clone().into())
                             .tooltip("Back to this machine (Esc)")
                             .on_click(cx.listener(move |host, _, _, cx| {
-                                host.open(View::Machine(id), cx);
+                                host.open(View::Machine(id.clone()), cx);
                             })),
                     )
             })
@@ -100,7 +108,7 @@ impl FleetHost {
             .gap(rems(0.75))
             .child(title(
                 plate(machine_icon(machine.kind), tint, 1.625),
-                machine.name,
+                machine.name.clone(),
                 if machine.cores == 0 {
                     reading
                 } else {
@@ -163,7 +171,7 @@ impl FleetHost {
                     &palette,
                     cx,
                 ))
-                .child(self.memory_use(machine, cx))
+                .child(self.resource_use(machine, cx))
                 .child(fact(
                     IconName::HardDrive,
                     "Disk free",
@@ -186,15 +194,17 @@ impl FleetHost {
             })
     }
 
-    /// Which runs hold the memory in use, largest first. Each opens its conversation.
-    fn memory_use(&self, machine: &Machine, cx: &mut Context<Self>) -> Div {
+    /// Rank recent measurements of the strained resource, largest first. Each opens its conversation.
+    fn resource_use(&self, machine: &Machine, cx: &mut Context<Self>) -> Div {
         let palette = CanvasPalette::of(cx);
-        let mut runs: Vec<&Run> = self.fleet.runs_on(machine.id).collect();
-        let held = |run: &Run| run.memory.and_then(|memory| memory.settled());
+        let mut runs: Vec<&Run> = self.fleet.runs_on(&machine.id).collect();
+        let cpu = machine.strain() == Some(Strain::Cpu);
+        let held = |run: &Run| (if cpu { run.cpu } else { run.memory }).and_then(|r| r.settled());
         runs.sort_by(|a, b| held(b).unwrap_or(0.0).total_cmp(&held(a).unwrap_or(0.0)));
-        let total = machine.memory.total;
-        let reported = runs.iter().any(|run| run.memory.is_some());
+        let total = if cpu { 100.0 } else { machine.memory.total };
+        let reported = runs.iter().any(|run| held(run).is_some());
         let heading = match (reported, runs.is_empty()) {
+            (true, _) if cpu => "CPU by run",
             (true, _) => "Memory by run",
             (false, false) => "Agent runs",
             (false, true) => "No agent runs here",
@@ -215,7 +225,7 @@ impl FleetHost {
         };
         let mut list = v_flex().child(section(heading, &palette));
         for run in runs {
-            let id = run.id;
+            let id = run.id.clone();
             let blamed = self.is_behind_strain(run);
             let memory = held(run);
             let color = if blamed {
@@ -237,7 +247,9 @@ impl FleetHost {
                     .cursor_pointer()
                     .hover(|row| row.bg(cx.theme().muted))
                     .focus_visible(|row| row.bg(cx.theme().muted))
-                    .on_click(cx.listener(move |host, _, _, cx| host.open(View::Run(id), cx)))
+                    .on_click(
+                        cx.listener(move |host, _, _, cx| host.open(View::Run(id.clone()), cx)),
+                    )
                     .child(
                         h_flex()
                             .gap(rems(0.375))
@@ -246,11 +258,17 @@ impl FleetHost {
                                     .flex_1()
                                     .truncate()
                                     .when(blamed, |name| name.font_weight(FontWeight::SEMIBOLD))
-                                    .child(run.title),
+                                    .child(run.title.clone()),
                             )
                             .child(memory.map_or_else(
                                 || run.active_s.map_or("Unknown".into(), ago),
-                                telemetry::held,
+                                |v| {
+                                    if cpu {
+                                        format!("{v:.0}%")
+                                    } else {
+                                        telemetry::held(v)
+                                    }
+                                },
                             ))
                             .child(
                                 Icon::new(IconName::ChevronRight)
@@ -263,10 +281,13 @@ impl FleetHost {
             );
         }
         if !reported {
-            let note = "What each run uses is not reported.";
+            let note = "No recent measurements for these runs.";
             return list.when(heading == "Agent runs", |list| {
                 list.child(small(note, &palette).pt(rems(0.25)))
             });
+        }
+        if cpu {
+            return list;
         }
         list.when_some(self.fleet.other_memory(machine), |list, other| {
             list.child(
@@ -285,16 +306,63 @@ impl FleetHost {
         })
     }
 
+    fn checkout_detail(&self, run: &Run, cx: &mut Context<Self>) -> Option<Div> {
+        if self.fleet.origin != telemetry::Origin::Synthetic {
+            return None;
+        }
+        let (branch, entry) = self.checkout(&run.id)?;
+        let palette = CanvasPalette::of(cx);
+        let revision = entry
+            .commit
+            .map_or_else(|| "Commit unverified".to_owned(), |c| format!("Commit {c}"));
+        Some(
+            v_flex()
+                .gap_1()
+                .child(section("Sample checkout", &palette))
+                .child(div().child(revision))
+                .children(
+                    branch
+                        .checkouts
+                        .iter()
+                        .filter(|other| other.run != run.id)
+                        .filter_map(|other| Some((other, self.fleet.run(other.run)?)))
+                        .map(|(other, other_run)| {
+                            // Sharing a branch says nothing about sharing a commit.
+                            let relation = match (entry.commit, other.commit) {
+                                (Some(a), Some(b)) if a == b => "Same branch, same commit".into(),
+                                (Some(_), Some(b)) => format!("Same branch, at {b} instead"),
+                                _ => "Same branch, shared commit unverified".to_owned(),
+                            };
+                            v_flex()
+                                .gap_1()
+                                .items_start()
+                                .child(div().child(relation))
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "fleet-related-{}",
+                                        other.run
+                                    )))
+                                    .small()
+                                    .outline()
+                                    .label(other_run.title.clone())
+                                    .on_click(cx.listener(move |host, _, _, cx| {
+                                        host.open(View::Run(other.run.into()), cx)
+                                    })),
+                                )
+                        }),
+                ),
+        )
+    }
+
     fn run_detail(&self, run: &Run, machine: &Machine, cx: &mut Context<Self>) -> Div {
         let palette = CanvasPalette::of(cx);
-        let blamed = self.is_behind_strain(run);
-        let (icon, tint) = run_glyph(run.state, blamed, cx);
+        let (icon, tint) = run_glyph(run.state, self.strain_from(run), cx);
         let held = run.memory.and_then(|memory| memory.settled());
         v_flex()
             .gap(rems(0.75))
             .child(title(
                 plate(icon, tint, 1.625),
-                run.title,
+                run.title.clone(),
                 {
                     let state = run.state.label().to_lowercase();
                     if run.started.is_empty() {
@@ -309,13 +377,13 @@ impl FleetHost {
             .children(self.strain_from(run).map(|strain| {
                 let share = match strain {
                     Strain::Memory => format!(
-                        "Holds {} of the {} GB on {}",
+                        "{} of {} GB on {}",
                         gb(held.unwrap_or(0.0)),
                         gb(machine.memory.total),
                         machine.name,
                     ),
                     Strain::Cpu => format!(
-                        "Uses {:.0}% of the CPU on {}",
+                        "{:.0}% CPU on {}",
                         run.cpu.map_or(0.0, |cpu| cpu.value),
                         machine.name,
                     ),
@@ -325,7 +393,7 @@ impl FleetHost {
                     .p(rems(0.5))
                     .rounded(cx.theme().radius)
                     .bg(strained(cx).opacity(0.10))
-                    .child(format!("{share}, more than any other run."))
+                    .child(format!("{share} · largest reported share"))
                     .test_support()
             }))
             .child(
@@ -335,13 +403,13 @@ impl FleetHost {
                             .child(fact(
                                 IconName::Folder,
                                 "Workspace",
-                                run.workspace.into(),
+                                run.workspace.clone(),
                                 &palette,
                             ))
                             .child(fact(
                                 IconName::GitBranch,
                                 "Branch",
-                                run.branch.into(),
+                                run.branch.clone(),
                                 &palette,
                             ))
                     })
@@ -358,7 +426,7 @@ impl FleetHost {
                         )
                     }))
                     .when(!run.doing.is_empty(), |facts| {
-                        let doing = run.doing.into();
+                        let doing = run.doing.clone();
                         facts.child(fact(IconName::Terminal, "Running", doing, &palette))
                     })
                     .children(run.active_s.map(|seconds| {
@@ -367,26 +435,43 @@ impl FleetHost {
                     .child(fact(
                         machine_icon(machine.kind),
                         "Machine",
-                        machine.name.into(),
+                        machine.name.clone(),
                         &palette,
                     )),
             )
+            .children(self.checkout_detail(run, cx))
             .child(
                 v_flex()
                     .id("fleet-thread")
                     .gap(rems(0.625))
                     .child(section(
-                        if run.thread.is_empty() {
-                            "The conversation stays on the machine"
+                        if run.delta.is_some() {
+                            "Conversation in Delta"
+                        } else if run.thread.is_empty() {
+                            "No conversation linked"
                         } else {
                             "Conversation"
                         },
                         &palette,
                     ))
+                    .when_some(run.delta.as_ref(), |part, thread| {
+                        part.child(small(thread.evidence(), &palette)).when_some(
+                            thread.url(),
+                            |part, url| {
+                                part.child(
+                                    Button::new("fleet-delta")
+                                        .small()
+                                        .outline()
+                                        .label("Open in Delta")
+                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                )
+                            },
+                        )
+                    })
                     .children(run.thread.iter().map(|turn| {
                         let (icon, who, tint) = match turn.speaker {
                             Speaker::Person => (IconName::User, "You", cx.theme().magenta),
-                            Speaker::Agent => (IconName::Bot, run.agent, cx.theme().blue),
+                            Speaker::Agent => (IconName::Bot, run.agent.as_str(), cx.theme().blue),
                             Speaker::Command => (IconName::Terminal, "Command", palette.ink_muted),
                         };
                         h_flex()
@@ -400,7 +485,11 @@ impl FleetHost {
                                     .child(
                                         h_flex()
                                             .gap(rems(0.375))
-                                            .child(div().font_weight(FontWeight::MEDIUM).child(who))
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child(who.to_owned()),
+                                            )
                                             .child(small(turn.at, &palette)),
                                     )
                                     .child(
@@ -419,7 +508,7 @@ impl FleetHost {
 
 fn title(
     plate: AnyElement,
-    name: &'static str,
+    name: String,
     detail: String,
     trailing: Option<AnyElement>,
     palette: &CanvasPalette,

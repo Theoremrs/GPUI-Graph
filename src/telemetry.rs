@@ -6,6 +6,10 @@
 //! `src/health.ts` and `src/merge.ts`): a CPU figure estimated from load average never sets health,
 //! and free memory is never shown or judged as available memory.
 
+use std::collections::BTreeMap;
+
+use crate::builds::BuildQueue;
+
 /// A reading older than this describes the past, so nothing is concluded from it.
 pub const FRESH_FOR_S: u32 = 60;
 
@@ -73,7 +77,7 @@ impl Memory {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
     Connected,
     Offline {
@@ -81,11 +85,11 @@ pub enum Link {
     },
     /// It could not be asked, so nothing is known about it now.
     NoAccess {
-        why: &'static str,
+        why: String,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Laptop,
     Desktop,
@@ -95,11 +99,22 @@ pub enum Kind {
 }
 
 impl Kind {
+    #[cfg(test)]
+    pub const ALL: [Self; 5] = [
+        Self::Laptop,
+        Self::Desktop,
+        Self::Server,
+        Self::Runner,
+        Self::Rig,
+    ];
+
     pub fn named(name: &str) -> Option<Self> {
         match name {
             "laptop" => Some(Self::Laptop),
             "desktop" => Some(Self::Desktop),
             "server" => Some(Self::Server),
+            "runner" => Some(Self::Runner),
+            "rig" => Some(Self::Rig),
             _ => None,
         }
     }
@@ -107,10 +122,10 @@ impl Kind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Machine {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: String,
+    pub name: String,
     pub kind: Kind,
-    pub system: &'static str,
+    pub system: String,
     pub link: Link,
     pub cores: u16,
     pub cpu: Option<Reading<f32>>,
@@ -193,25 +208,44 @@ impl Machine {
 
     /// Why nothing current is known, for a machine that is not connected.
     pub fn absence(&self) -> Option<String> {
-        match self.link {
+        match &self.link {
             Link::Connected => None,
             Link::Offline { last_seen_s } => {
-                Some(format!("Offline · last seen {}", ago(last_seen_s)))
+                Some(format!("Offline · last seen {}", ago(*last_seen_s)))
             }
-            Link::NoAccess { why } => Some(why.into()),
+            Link::NoAccess { why } => Some(why.clone()),
         }
     }
 
     /// Age of the newest reading, or how long ago the machine was last heard from.
     pub fn seconds_since_heard(&self) -> Option<u32> {
-        match self.link {
-            Link::Offline { last_seen_s } => Some(last_seen_s),
+        match &self.link {
+            Link::Offline { last_seen_s } => Some(*last_seen_s),
             Link::NoAccess { .. } => None,
             Link::Connected => [self.cpu, self.memory.available, self.disk_free]
                 .iter()
                 .flatten()
                 .map(|reading| reading.age_s)
                 .min(),
+        }
+    }
+
+    /// The most strained resource. Memory wins a tie between equal levels.
+    pub fn strain(&self) -> Option<Strain> {
+        if !self.is_online() {
+            return None;
+        }
+        let memory = self.memory.in_use().map(|value| MEMORY.level(value));
+        let cpu = self
+            .cpu
+            .and_then(|v| v.settled())
+            .map(|value| CPU.level(value));
+        if memory.max(cpu) < Some(Level::Strained) {
+            None
+        } else if memory >= cpu {
+            Some(Strain::Memory)
+        } else {
+            Some(Strain::Cpu)
         }
     }
 
@@ -268,7 +302,9 @@ impl Machine {
 /// Work waiting for a machine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
-    pub title: &'static str,
+    /// Unique in the queue, and the same while the job waits, whatever its title or place.
+    pub id: String,
+    pub title: String,
     /// GB of memory it needs.
     pub memory: f32,
     pub cores: u16,
@@ -290,11 +326,10 @@ pub enum Fit {
 /// Judge a job against memory, disk and CPU. One measured shortage settles it; short of that, any
 /// reading that is missing, old or estimated leaves the answer open.
 pub fn fit(machine: &Machine, job: &Job) -> Fit {
-    if !machine.is_online() {
-        return Fit::No(match machine.link {
-            Link::NoAccess { why } => why.into(),
-            _ => "Offline".into(),
-        });
+    match &machine.link {
+        Link::NoAccess { why } => return Fit::CannotTell(why.clone()),
+        Link::Offline { .. } => return Fit::No("Offline".into()),
+        Link::Connected => {}
     }
     let total = machine.memory.total;
     let mut unknown = Vec::new();
@@ -303,7 +338,7 @@ pub fn fit(machine: &Machine, job: &Job) -> Fit {
         if settled.is_none() {
             unknown.push(match reading {
                 Some(reading) if reading.is_estimate() => format!("{what} estimated"),
-                Some(reading) => format!("{what} read {}", ago(reading.age_s)),
+                Some(reading) => format!("{what} {} old", span(reading.age_s)),
                 None => format!("{what} unknown"),
             });
         }
@@ -356,7 +391,7 @@ pub fn best_place<'a>(
             Fit::Fits { in_use_after, .. } => Some((machine, in_use_after)),
             _ => None,
         })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.id.cmp(&b.0.id)))
         .map(|(machine, _)| machine)
 }
 
@@ -407,23 +442,24 @@ pub enum Speaker {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
-    pub id: &'static str,
-    pub machine: &'static str,
-    pub title: &'static str,
-    pub workspace: &'static str,
-    pub branch: &'static str,
-    pub agent: &'static str,
+    pub id: String,
+    pub machine: String,
+    pub title: String,
+    pub workspace: String,
+    pub branch: String,
+    pub agent: String,
     pub state: RunState,
-    pub started: &'static str,
+    pub started: String,
     /// Memory held by the run's processes, in GB.
     pub memory: Option<Reading<f32>>,
     /// The busiest program it has started, where that is reported.
-    pub doing: &'static str,
+    pub doing: String,
     /// Percent of the whole machine's CPU used by the run's processes.
     pub cpu: Option<Reading<f32>>,
     /// Seconds since it last did anything, where that is reported.
     pub active_s: Option<u32>,
     pub thread: Vec<Turn>,
+    pub delta: Option<crate::delta::Thread>,
 }
 
 impl Run {
@@ -432,9 +468,9 @@ impl Run {
         if !self.doing.is_empty() {
             format!("Running {}", self.doing)
         } else if self.workspace.is_empty() {
-            self.agent.into()
+            self.agent.clone()
         } else if self.branch.is_empty() {
-            self.workspace.into()
+            self.workspace.clone()
         } else {
             format!("{} / {}", self.workspace, self.branch)
         }
@@ -449,19 +485,21 @@ pub enum Strain {
 }
 
 /// Whether a fleet was made up or read from real machines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
     Synthetic,
-    Live { from: &'static str },
+    Live { from: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fleet {
-    pub taken_at: &'static str,
+    pub taken_at: Option<String>,
     pub origin: Origin,
     pub machines: Vec<Machine>,
     pub runs: Vec<Run>,
     pub queue: Vec<Job>,
+    /// By machine. One that is missing here has never reported a queue.
+    pub builds: BTreeMap<String, BuildQueue>,
 }
 
 impl Fleet {
@@ -473,22 +511,24 @@ impl Fleet {
         self.runs.iter().find(|run| run.id == id)
     }
 
-    pub fn runs_on<'a>(&'a self, machine: &'a str) -> impl Iterator<Item = &'a Run> {
+    pub fn builds_on(&self, machine: &str) -> &BuildQueue {
+        const NOTHING: &BuildQueue = &BuildQueue::Unavailable;
+        self.builds.get(machine).unwrap_or(NOTHING)
+    }
+
+    pub fn runs_on<'a>(&'a self, machine: &str) -> impl Iterator<Item = &'a Run> {
         self.runs.iter().filter(move |run| run.machine == machine)
     }
 
     /// The run to look at first on a strained machine, when one stands out: it has the largest
     /// measured share of whatever is strained, and at least a quarter of what is in use.
     pub fn run_behind_strain(&self, machine: &Machine) -> Option<(&Run, Strain)> {
-        machine.health().is_strained().then_some(())?;
-        let memory = machine.memory.in_use().unwrap_or(0.0);
-        let cpu = machine.cpu.and_then(|cpu| cpu.settled()).unwrap_or(0.0);
-        let (strain, in_use) = if MEMORY.level(memory) >= CPU.level(cpu) {
-            (Strain::Memory, memory / 100.0 * machine.memory.total)
-        } else {
-            (Strain::Cpu, cpu)
+        let strain = machine.strain()?;
+        let in_use = match strain {
+            Strain::Memory => machine.memory.total - machine.memory.available?.settled()?,
+            Strain::Cpu => machine.cpu?.settled()?,
         };
-        self.runs_on(machine.id)
+        self.runs_on(&machine.id)
             .filter_map(|run| {
                 let share = match strain {
                     Strain::Memory => run.memory,
@@ -505,7 +545,7 @@ impl Fleet {
     pub fn other_memory(&self, machine: &Machine) -> Option<f32> {
         let used = machine.memory.total - machine.memory.available?.settled()?;
         let runs: f32 = self
-            .runs_on(machine.id)
+            .runs_on(&machine.id)
             .map(|run| run.memory?.settled())
             .sum::<Option<f32>>()?;
         (used >= runs).then_some(used - runs)
@@ -552,9 +592,13 @@ pub fn held(value: f32) -> String {
 }
 
 pub fn ago(seconds: u32) -> String {
+    format!("{} ago", span(seconds))
+}
+
+fn span(seconds: u32) -> String {
     match seconds {
-        0..60 => format!("{seconds} s ago"),
-        60..3600 => format!("{} min ago", seconds / 60),
-        _ => format!("{} h ago", seconds / 3600),
+        0..60 => format!("{seconds} s"),
+        60..3600 => format!("{} min", seconds / 60),
+        _ => format!("{} h", seconds / 3600),
     }
 }

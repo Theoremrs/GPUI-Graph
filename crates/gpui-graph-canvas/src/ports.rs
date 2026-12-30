@@ -8,9 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use gpui_graph_workbench::{
-    CanvasPoint, CanvasRect, PlacementId, PortKey, PortRef, PortSide, WireEnd,
-};
+use gpui_graph::{CanvasPoint, CanvasRect, PlacementId, PortKey, PortRef, PortSide, WireEnd};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, App, Bounds, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
@@ -26,6 +24,14 @@ pub(crate) struct CanvasFrame {
     pub anchors: BTreeMap<PortRef, PortAnchor>,
     pub wires: Vec<ResolvedWire>,
     pub unresolved: Vec<UnresolvedLink>,
+    pub scale: f32,
+}
+
+/// A port of a node that is not drawn, relative to the node and in canvas units.
+pub(crate) struct RestingPort {
+    key: PortKey,
+    rect: CanvasRect,
+    socket: bool,
 }
 
 pub(crate) type SharedFrame = Rc<RefCell<CanvasFrame>>;
@@ -38,6 +44,51 @@ pub(crate) struct PortAnchor {
 }
 
 impl CanvasFrame {
+    /// The ports of every node drawn in this frame, for the ones that go out of view next.
+    pub fn ports_by_node(&self) -> BTreeMap<PlacementId, Vec<RestingPort>> {
+        let mut ports: BTreeMap<PlacementId, Vec<RestingPort>> = BTreeMap::new();
+        let scale = self.scale.max(f32::EPSILON);
+        for (port, anchor) in &self.anchors {
+            let Some(node) = self.nodes.get(&port.placement_id) else {
+                continue;
+            };
+            ports
+                .entry(port.placement_id.clone())
+                .or_default()
+                .push(RestingPort {
+                    key: port.key.clone(),
+                    rect: CanvasRect::new(
+                        (anchor.rect.x - node.x) / scale,
+                        (anchor.rect.y - node.y) / scale,
+                        anchor.rect.width / scale,
+                        anchor.rect.height / scale,
+                    ),
+                    socket: anchor.socket,
+                });
+        }
+        ports
+    }
+
+    /// Put a node that is not drawn where its wires expect it.
+    pub fn rest_node(&mut self, id: &PlacementId, node: CanvasRect, ports: &[RestingPort]) {
+        for port in ports {
+            let rect = CanvasRect::new(
+                node.x + port.rect.x * self.scale,
+                node.y + port.rect.y * self.scale,
+                port.rect.width * self.scale,
+                port.rect.height * self.scale,
+            );
+            self.anchors.insert(
+                PortRef::new(id.clone(), port.key.clone()),
+                PortAnchor {
+                    rect,
+                    socket: port.socket,
+                },
+            );
+        }
+        self.nodes.insert(id.clone(), node);
+    }
+
     /// Where a wire attaches to `port`: its measured row or socket, on the edge that faces the
     /// wire. Falls back to an evenly spaced row when the presenter did not mark the port.
     pub fn attach(&self, port: &PortRef, fallback_y: f32) -> Option<(WireEnd, bool)> {
@@ -54,7 +105,13 @@ impl CanvasFrame {
         };
         let point = match anchor {
             Some(anchor) if anchor.socket => {
-                CanvasPoint::new(edge_of(&anchor.rect), anchor.rect.center().y)
+                // Routes begin at the edge of the node at the latest. See `depth`.
+                let (socket, node) = (edge_of(&anchor.rect), edge_of(node));
+                let x = match side {
+                    PortSide::Left => socket.min(node),
+                    PortSide::Right => socket.max(node),
+                };
+                CanvasPoint::new(x, anchor.rect.center().y)
             }
             Some(anchor) => CanvasPoint::new(edge_of(node), anchor.rect.center().y),
             None => CanvasPoint::new(
@@ -63,6 +120,21 @@ impl CanvasFrame {
             ),
         };
         Some((WireEnd { point, side }, anchor.is_some()))
+    }
+
+    /// How far a socket is inside its node. A wire goes on for that much, underneath the node.
+    pub fn depth(&self, port: &PortRef) -> f32 {
+        let (Some(node), Some(anchor)) =
+            (self.nodes.get(&port.placement_id), self.anchors.get(port))
+        else {
+            return 0.0;
+        };
+        let depth = if port.key.is_incoming() {
+            anchor.rect.x - node.x
+        } else {
+            node.right() - anchor.rect.right()
+        };
+        if anchor.socket { depth.max(0.0) } else { 0.0 }
     }
 }
 
@@ -118,7 +190,11 @@ impl NodeHandle {
         self.record(key, false)
     }
 
-    pub(crate) fn socket_anchor(&self, key: PortKey) -> impl IntoElement + use<> {
+    /// Mark the element this is added to as a socket for `key` that the presenter draws itself.
+    /// Wires end at its outer side, and halfway down. A socket inside the node is reached in a
+    /// straight line underneath it, for nodes that do not fill their own rectangle.
+    /// [`crate::socket`] is the ready-made one.
+    pub fn socket_anchor(&self, key: PortKey) -> impl IntoElement + use<> {
         self.record(key, true)
     }
 
@@ -145,7 +221,7 @@ impl NodeHandle {
 
     /// Wrap a node's header so dragging it moves the node.
     ///
-    /// Has no effect on a canvas that draws its own grip above every node.
+    /// Has an effect only with [`crate::DragBy::Header`].
     pub fn drag_area(&self, header: impl IntoElement) -> AnyElement {
         if !self.header_drag {
             return header.into_any_element();

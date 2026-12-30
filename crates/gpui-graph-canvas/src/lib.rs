@@ -1,15 +1,16 @@
-//! Reusable, Platinum-independent native GPUI spatial graph canvas (`EXT-010`, `PKG-003`, `GWB-MM-T08`).
+//! Reusable, native GPUI spatial graph canvas.
 //!
-//! Pairs with [`gpui_graph_workbench`] to provide:
+//! Pairs with [`gpui_graph`] to provide:
 //! - [`GraphCanvasView`]: interactive canvas with one camera transform for nodes, wires, grid, and
-//!   input; pointer and keyboard node movement; and a corner minimap (`#gwb-corner-minimap`).
-//! - [`GraphCanvasHost`]: host adapter trait requiring zero Platinum application types.
+//!   input; React Flow's [`gestures`]; and a corner minimap.
+//! - [`GraphCanvasHost`]: adapter for the application that owns the graph.
 //! - [`NodePresenterRegistry`] & [`EdgePresenterRegistry`]: consumer-supplied node and edge
 //!   presentation.
 //! - [`ports`] and [`sheet`]: named port anchors that wires are pinned to, and compact node parts
 //!   ([`NodeSheet`], [`SheetRow`], [`SheetGroup`]) that place sockets on a node's outline.
 
 pub mod canvas_view;
+pub mod gestures;
 pub mod host;
 mod minimap;
 pub mod ports;
@@ -18,9 +19,10 @@ mod scaled;
 pub mod sheet;
 pub mod wires;
 
-pub use canvas_view::{CanvasChrome, GraphCanvasView, MinimapPresence, MinimapStyle};
+pub use canvas_view::{CanvasChrome, FrameWork, GraphCanvasView, MinimapPresence, MinimapStyle};
+pub use gestures::{DragBy, ScrollGesture};
 pub use host::{
-    ActiveWorkSummary, CanvasCaption, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs,
+    ActiveWorkSummary, CanvasCaption, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs, NodeMenu,
 };
 pub use ports::NodeHandle;
 pub use presenters::{

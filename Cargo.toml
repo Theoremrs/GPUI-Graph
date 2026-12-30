@@ -3,16 +3,21 @@ name = "fleet"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 description = "See where coding agents are running and which machines have room for the next job."
-repository = "https://github.com/Theoremrs/Fleet"
 
 [lints]
 workspace = true
 
+[features]
+default = ["fast"]
+fast = ["gpui-graph-canvas/fast"]
+upstream = ["gpui-graph-canvas/upstream"]
+
 [dependencies]
 gpui-graph-canvas.workspace = true
-gpui-graph-workbench.workspace = true
+gpui-graph.workspace = true
 # The recorder and verification walkthrough both drive GPUI through its input API.
 gpui-kit = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
@@ -22,18 +27,21 @@ tempfile.workspace = true
 
 [workspace]
 resolver = "2"
-members = ["crates/gpui-graph-workbench", "crates/gpui-graph-canvas"]
+members = ["crates/gpui-graph", "crates/gpui-graph-canvas"]
+# Measured on its own, see its README.
+exclude = ["crates/gpui-graph-bench"]
 
 [workspace.package]
 version = "1.0.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/Theoremrs/GPUI-Graph"
 publish = false
 
 [workspace.dependencies]
-gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "assets", "component", "speech", "syntect", "x11", "web-threads"] }
-gpui-graph-workbench = { path = "crates/gpui-graph-workbench" }
-gpui-graph-canvas = { path = "crates/gpui-graph-canvas" }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["assets", "component", "speech", "syntect", "x11", "web-threads"] }
+gpui-graph = { path = "crates/gpui-graph" }
+gpui-graph-canvas = { path = "crates/gpui-graph-canvas", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

@@ -1,0 +1,7 @@
+{
+  "sample": true,
+  "operation": "status",
+  "thread_id": "fixture-docs-42",
+  "producer": {"source": "sample-agent", "external_id": "docs-42"},
+  "access": {"state": "granted"}
+}

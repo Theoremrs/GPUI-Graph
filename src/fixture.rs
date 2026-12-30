@@ -1,5 +1,8 @@
 //! A made-up fleet. Every name, reading and message here is invented.
 
+use std::collections::BTreeMap;
+
+use crate::builds::{Build, BuildQueue, BuildState, Hold};
 use crate::telemetry::{
     Fleet, Job, Kind, Link, Machine, Memory, Origin, Reading, Run, RunState, Speaker, Turn,
 };
@@ -45,34 +48,86 @@ fn turn(speaker: Speaker, at: &'static str, text: &'static str) -> Turn {
 
 pub fn fleet() -> Fleet {
     Fleet {
-        taken_at: "14:32",
+        taken_at: Some("14:32".into()),
         origin: Origin::Synthetic,
         machines: machines(),
         runs: runs(),
         queue: vec![
             Job {
-                title: "Integration tests",
+                id: "integration-tests".into(),
+                title: "Integration tests".into(),
                 memory: 8.0,
                 cores: 4,
                 disk: 12.0,
             },
             Job {
-                title: "Build the docs",
+                id: "docs".into(),
+                title: "Build the docs".into(),
                 memory: 2.0,
                 cores: 2,
                 disk: 1.0,
             },
         ],
+        builds: builds(),
     }
+}
+
+/// One of each: a plain queue, one with a build at work and two short of disk space, an empty one,
+/// one nobody could read, and the last word from a machine that went away.
+fn builds() -> BTreeMap<String, BuildQueue> {
+    use BuildState::{Compiling, Held, Waiting};
+    let queue = |current, entries: &[(&str, &str, BuildState)]| BuildQueue::Known {
+        builds: entries
+            .iter()
+            .map(|(id, name, state)| Build {
+                id: (*id).into(),
+                name: (*name).into(),
+                state: *state,
+            })
+            .collect(),
+        current,
+    };
+    [
+        (LAPTOP, queue(true, &[])),
+        (
+            MINI,
+            queue(
+                true,
+                &[
+                    ("m1", "Search engine", Waiting),
+                    ("m2", "Gateway", Waiting),
+                    ("m3", "Handbook", Waiting),
+                    ("m4", "Search tools", Waiting),
+                    ("m5", "Site", Waiting),
+                ],
+            ),
+        ),
+        (
+            BUILD,
+            queue(
+                true,
+                &[
+                    ("b1", "Search engine", Compiling),
+                    ("b4", "Handbook", Waiting),
+                    ("b2", "Gateway", Held(Hold::Disk)),
+                    ("b3", "Search engine", Held(Hold::Disk)),
+                ],
+            ),
+        ),
+        (RUNNER, BuildQueue::Unavailable),
+        (RIG, queue(false, &[("r1", "Search tools", Waiting)])),
+    ]
+    .map(|(machine, queue)| (machine.to_string(), queue))
+    .into()
 }
 
 fn machines() -> Vec<Machine> {
     vec![
         Machine {
-            id: LAPTOP,
-            name: "Laptop",
+            id: LAPTOP.into(),
+            name: "Laptop".into(),
             kind: Kind::Laptop,
-            system: "macOS",
+            system: "macOS".into(),
             link: Link::Connected,
             cores: 10,
             cpu: Some(Reading::reported(46.0, 2)),
@@ -83,10 +138,10 @@ fn machines() -> Vec<Machine> {
             memory_history: history(&[52.0, 54.0, 57.0, 58.0], 1.2),
         },
         Machine {
-            id: MINI,
-            name: "Mac mini",
+            id: MINI.into(),
+            name: "Mac mini".into(),
             kind: Kind::Desktop,
-            system: "macOS",
+            system: "macOS".into(),
             link: Link::Connected,
             cores: 10,
             cpu: Some(Reading::reported(12.0, 4)),
@@ -96,10 +151,10 @@ fn machines() -> Vec<Machine> {
             memory_history: history(&[27.0, 25.0, 26.0, 25.6], 0.8),
         },
         Machine {
-            id: BUILD,
-            name: "Build server",
+            id: BUILD.into(),
+            name: "Build server".into(),
             kind: Kind::Server,
-            system: "Linux",
+            system: "Linux".into(),
             link: Link::Connected,
             cores: 16,
             cpu: Some(Reading::reported(88.0, 3)),
@@ -110,10 +165,10 @@ fn machines() -> Vec<Machine> {
         },
         // Its CPU is only estimated, so 100% does not make it strained. Memory was measured.
         Machine {
-            id: RUNNER,
-            name: "Linux runner",
+            id: RUNNER.into(),
+            name: "Linux runner".into(),
             kind: Kind::Runner,
-            system: "Linux",
+            system: "Linux".into(),
             link: Link::Connected,
             cores: 8,
             cpu: Some(Reading::estimated(100.0, 6)),
@@ -123,10 +178,10 @@ fn machines() -> Vec<Machine> {
             memory_history: history(&[36.0, 40.0, 38.0, 39.2], 1.5),
         },
         Machine {
-            id: RIG,
-            name: "Bench rig",
+            id: RIG.into(),
+            name: "Bench rig".into(),
             kind: Kind::Rig,
-            system: "Linux",
+            system: "Linux".into(),
             link: Link::Offline {
                 last_seen_s: 3 * 3600,
             },
@@ -144,18 +199,19 @@ fn runs() -> Vec<Run> {
     use Speaker::{Agent, Command, Person};
     vec![
         Run {
-            id: "onboarding-copy",
-            machine: LAPTOP,
-            title: "Shorten onboarding",
-            workspace: "site",
-            branch: "copy-pass",
-            agent: "Claude",
+            id: "onboarding-copy".into(),
+            machine: LAPTOP.into(),
+            title: "Shorten onboarding".into(),
+            workspace: "site".into(),
+            branch: "copy-pass".into(),
+            agent: "Claude".into(),
             state: RunState::NeedsYou,
-            started: "14:05",
+            started: "14:05".into(),
             memory: Some(Reading::reported(0.9, 2)),
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -170,18 +226,19 @@ fn runs() -> Vec<Run> {
             ],
         },
         Run {
-            id: "filter-review",
-            machine: LAPTOP,
-            title: "Review search filters",
-            workspace: "search",
-            branch: "filters",
-            agent: "Codex",
+            id: "filter-review".into(),
+            machine: LAPTOP.into(),
+            title: "Review search filters".into(),
+            workspace: "search".into(),
+            branch: "filters".into(),
+            agent: "Codex".into(),
             state: RunState::Running,
-            started: "14:21",
+            started: "14:21".into(),
             memory: Some(Reading::reported(1.6, 2)),
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -192,18 +249,19 @@ fn runs() -> Vec<Run> {
             ],
         },
         Run {
-            id: "release-notes",
-            machine: MINI,
-            title: "Draft release notes",
-            workspace: "handbook",
-            branch: "notes-4.2",
-            agent: "Claude",
+            id: "release-notes".into(),
+            machine: MINI.into(),
+            title: "Draft release notes".into(),
+            workspace: "handbook".into(),
+            branch: "notes-4.2".into(),
+            agent: "Claude".into(),
             state: RunState::Running,
-            started: "14:27",
+            started: "14:27".into(),
             memory: Some(Reading::reported(0.7, 4)),
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -218,36 +276,38 @@ fn runs() -> Vec<Run> {
             ],
         },
         Run {
-            id: "type-check",
-            machine: BUILD,
-            title: "Fix type errors",
-            workspace: "search",
-            branch: "strict-types",
-            agent: "Codex",
+            id: "type-check".into(),
+            machine: BUILD.into(),
+            title: "Fix type errors".into(),
+            workspace: "search".into(),
+            branch: "strict-types".into(),
+            agent: "Codex".into(),
             state: RunState::Running,
-            started: "14:12",
+            started: "14:12".into(),
             memory: Some(Reading::reported(3.4, 3)),
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(Person, "14:12", "Turn on strict types and fix what breaks."),
                 turn(Agent, "14:29", "41 of 58 errors fixed. Checking the rest."),
             ],
         },
         Run {
-            id: INDEX_RUN,
-            machine: BUILD,
-            title: "Rebuild search index",
-            workspace: "search",
-            branch: "index-v2",
-            agent: "Claude",
+            id: INDEX_RUN.into(),
+            machine: BUILD.into(),
+            title: "Rebuild search index".into(),
+            workspace: "search".into(),
+            branch: "index-v2".into(),
+            agent: "Claude".into(),
             state: RunState::Running,
-            started: "14:21",
+            started: "14:21".into(),
             memory: Some(Reading::reported(38.4, 3)),
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -268,18 +328,19 @@ fn runs() -> Vec<Run> {
             ],
         },
         Run {
-            id: "api-tests",
-            machine: BUILD,
-            title: "Repair API tests",
-            workspace: "gateway",
-            branch: "flaky-tests",
-            agent: "Claude",
+            id: "api-tests".into(),
+            machine: BUILD.into(),
+            title: "Repair API tests".into(),
+            workspace: "gateway".into(),
+            branch: "flaky-tests".into(),
+            agent: "Claude".into(),
             state: RunState::Running,
-            started: "13:58",
+            started: "13:58".into(),
             memory: Some(Reading::reported(6.1, 3)),
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -294,18 +355,19 @@ fn runs() -> Vec<Run> {
             ],
         },
         Run {
-            id: "dependency-scan",
-            machine: RUNNER,
-            title: "Scan dependencies",
-            workspace: "gateway",
-            branch: "main",
-            agent: "Codex",
+            id: "dependency-scan".into(),
+            machine: RUNNER.into(),
+            title: "Scan dependencies".into(),
+            workspace: "gateway".into(),
+            branch: "main".into(),
+            agent: "Codex".into(),
             state: RunState::Running,
-            started: "14:09",
+            started: "14:09".into(),
             memory: Some(Reading::reported(2.2, 6)),
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,
@@ -316,36 +378,38 @@ fn runs() -> Vec<Run> {
             ],
         },
         Run {
-            id: "link-check",
-            machine: RUNNER,
-            title: "Check handbook links",
-            workspace: "handbook",
-            branch: "main",
-            agent: "Claude",
+            id: "link-check".into(),
+            machine: RUNNER.into(),
+            title: "Check handbook links".into(),
+            workspace: "handbook".into(),
+            branch: "main".into(),
+            agent: "Claude".into(),
             state: RunState::Running,
-            started: "14:25",
+            started: "14:25".into(),
             memory: Some(Reading::reported(0.5, 6)),
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(Person, "14:25", "Find dead links in the handbook."),
                 turn(Agent, "14:31", "Six dead links so far."),
             ],
         },
         Run {
-            id: "benchmarks",
-            machine: RIG,
-            title: "Compare index speed",
-            workspace: "search",
-            branch: "index-v2",
-            agent: "Codex",
+            id: "benchmarks".into(),
+            machine: RIG.into(),
+            title: "Compare index speed".into(),
+            workspace: "search".into(),
+            branch: "index-v2".into(),
+            agent: "Codex".into(),
             state: RunState::NoWord,
-            started: "11:10",
+            started: "11:10".into(),
             memory: None,
-            doing: "",
+            doing: "".into(),
             cpu: None,
             active_s: None,
+            delta: None,
             thread: vec![
                 turn(
                     Person,

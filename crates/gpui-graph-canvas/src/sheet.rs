@@ -6,14 +6,14 @@
 
 use std::rc::Rc;
 
-use gpui_graph_workbench::PortKey;
+use gpui_graph::PortKey;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, prelude::FluentBuilder as _, px, rems,
+    MouseButton, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, rems,
 };
 
 use crate::ports::NodeHandle;
@@ -124,6 +124,7 @@ pub struct NodeSheet {
     label: SharedString,
     tone: NodeTone,
     outline: Option<Hsla>,
+    glow: Option<Hsla>,
     selected: bool,
     radius_rems: f32,
     children: Vec<AnyElement>,
@@ -136,6 +137,7 @@ impl NodeSheet {
             label: accessible_label.into(),
             tone: NodeTone::Neutral,
             outline: None,
+            glow: None,
             selected: false,
             radius_rems: SHEET_RADIUS_REMS,
             children: Vec::new(),
@@ -151,6 +153,12 @@ impl NodeSheet {
     /// Outline colour for a state the host defines itself. It stays when the node is selected.
     pub fn outline(mut self, color: Hsla) -> Self {
         self.outline = Some(color);
+        self
+    }
+
+    /// Light the sheet up, to draw attention to the group it belongs to.
+    pub fn glow(mut self, color: Option<Hsla>) -> Self {
+        self.glow = color;
         self
     }
 
@@ -172,7 +180,7 @@ impl ParentElement for NodeSheet {
 }
 
 impl RenderOnce for NodeSheet {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = CanvasPalette::of(cx);
         let inferred = self.tone == NodeTone::Unavailable;
         let outline = self.outline.unwrap_or(match self.tone {
@@ -180,7 +188,22 @@ impl RenderOnce for NodeSheet {
             NodeTone::Stale => palette.stale,
             NodeTone::Active | NodeTone::Neutral | NodeTone::Unavailable => palette.hairline,
         });
-        let mut shadows = Vec::with_capacity(3);
+        let outline = match self.glow {
+            Some(glow) if self.outline.is_none() && self.selected => glow,
+            Some(glow) if self.outline.is_none() => glow.opacity(0.75),
+            _ => outline,
+        };
+        let mut shadows = Vec::with_capacity(4);
+        if let Some(glow) = self.glow {
+            shadows.push(BoxShadow {
+                color: glow.opacity(0.38),
+                offset: point(px(0.0), px(0.0)),
+                // In step with the card, and still there from far away.
+                blur_radius: (window.rem_size() * 0.625).max(px(3.0)),
+                spread_radius: px(1.0),
+                inset: false,
+            });
+        }
         if self.selected {
             shadows.push(BoxShadow {
                 color: outline.opacity(0.22),
@@ -569,7 +592,10 @@ impl RenderOnce for SheetGroup {
             .text_color(palette.ink_muted)
             .hover(|heading| heading.text_color(palette.ink))
             .when_some(self.on_toggle, |heading, toggle| {
-                heading.on_click(move |_, window, cx| toggle(window, cx))
+                heading
+                    // Two quick clicks are for the group, not for the node it is in.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(move |_, window, cx| toggle(window, cx))
             })
             .child(
                 Icon::new(if open {

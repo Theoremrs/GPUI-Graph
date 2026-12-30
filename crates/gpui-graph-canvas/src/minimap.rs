@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use gpui_graph_workbench::{
+use gpui_graph::{
     CanvasPoint, CanvasRecord, CanvasRect, PlacementId, PortSide, ResolvedCanvasLayout,
-    RoutingMetrics, WireEnd, WireSegment, route_wire,
+    RoutingMetrics, WireEnd, WireSegment, route_through, route_wire,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
@@ -87,23 +87,37 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                 let a = rects.get(&from.placement_id)?;
                 let b = rects.get(&to.placement_id)?;
                 let (style, decoration) = self.edge_presenters.resolve(connection, owner, cx);
-                let route = route_wire(
-                    WireEnd {
-                        point: CanvasPoint::new(a.right(), a.center().y),
-                        side: PortSide::Right,
-                    },
-                    WireEnd {
-                        point: CanvasPoint::new(b.x, b.center().y),
-                        side: PortSide::Left,
-                    },
-                    &[],
-                    &[],
-                    decoration.routing,
-                    RoutingMetrics {
-                        clearance: 3.0,
-                        ..RoutingMetrics::default()
-                    },
-                );
+                let corners = self.edge_presenters.corners(connection, owner, cx);
+                let route = if corners.is_empty() {
+                    route_wire(
+                        WireEnd {
+                            point: CanvasPoint::new(a.right(), a.center().y),
+                            side: PortSide::Right,
+                        },
+                        WireEnd {
+                            point: CanvasPoint::new(b.x, b.center().y),
+                            side: PortSide::Left,
+                        },
+                        &[],
+                        &[],
+                        decoration.routing,
+                        RoutingMetrics {
+                            clearance: 3.0,
+                            ..RoutingMetrics::default()
+                        },
+                    )
+                } else {
+                    let through: Vec<_> = corners
+                        .into_iter()
+                        .map(|corner| layout.minimap_transform.canvas_to_screen(corner))
+                        .collect();
+                    route_through(
+                        CanvasPoint::new(a.right(), a.center().y),
+                        &through,
+                        CanvasPoint::new(b.x, b.center().y),
+                        RoutingMetrics::default().scaled(layout.minimap_transform.zoom),
+                    )
+                };
                 let strong = decoration.emphasis == EdgeEmphasis::Active;
                 Some((
                     decoration.emphasis,

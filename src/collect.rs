@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::builds::{Build, from_board};
 use crate::telemetry::Kind;
 
 const PROBE: &str = include_str!("probe.sh");
@@ -38,15 +39,27 @@ pub struct Report {
     pub free: Option<f32>,
     pub disk: Option<f32>,
     pub agents: Vec<Agent>,
+    pub builds: Queued,
+}
+
+/// What a machine said about its build queue, apart from everything else it reported.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Queued {
+    /// It has no build scheduler, or one nobody could ask.
+    #[default]
+    Unknown,
+    Builds(Vec<Build>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Agent {
     pub pid: u32,
+    /// Process start marker supplied by the host.
+    pub started: Option<String>,
     pub kind: String,
     pub memory: f32,
     /// Percent of the whole machine.
-    pub cpu: f32,
+    pub cpu: Option<f32>,
     pub status: Option<String>,
     pub active_at: Option<u64>,
     pub folder: Option<String>,
@@ -66,10 +79,19 @@ pub fn parse_hosts(text: &str) -> Result<Vec<Host>, String> {
     let machines = root["machines"]
         .as_array()
         .ok_or("`machines` is not a list")?;
+    if machines.len() > crate::host::MOST_MACHINES {
+        return Err(format!(
+            "at most {} machines fit on one canvas",
+            crate::host::MOST_MACHINES
+        ));
+    }
     let hosts = machines
         .iter()
         .map(|machine| {
-            let name = machine["name"].as_str().ok_or("a machine has no `name`")?;
+            let name = machine["name"]
+                .as_str()
+                .filter(|name| !name.trim().is_empty())
+                .ok_or("a machine has no `name`")?;
             let ssh = machine["ssh"].as_str().map(str::to_string);
             if ssh.is_none() && machine["local"] != Value::Bool(true) {
                 return Err(format!("`{name}` needs `ssh` or `\"local\": true`"));
@@ -237,6 +259,14 @@ pub fn parse_report(text: &str) -> Result<Report, String> {
             "free_kb" => report.free = number().map(|kb| kb / KB_PER_GIB),
             "disk_kb" => report.disk = number().map(|kb| kb * 1024.0 / 1e9),
             "agent" => agents.push(fields),
+            // Anything but a readable board leaves the queue unknown, and the machine's own
+            // readings as they are.
+            "builds" => {
+                report.builds = serde_json::from_str(value)
+                    .ok()
+                    .and_then(|board| from_board(&board))
+                    .map_or(Queued::Unknown, Queued::Builds);
+            }
             _ => {}
         }
     }
@@ -264,17 +294,26 @@ fn parse_agent(fields: &[&str], cores: f32, kb_per_gib: f32) -> Option<Agent> {
         branch,
         doing,
         name,
+        tail @ ..,
     ] = fields
     else {
         return None;
     };
+    if tail.len() > 1 {
+        return None;
+    }
     let some = |text: &str| (!text.is_empty()).then(|| text.to_string());
     Some(Agent {
         pid: pid.parse().ok()?,
+        started: tail.first().and_then(|marker| some(marker)),
         kind: some(kind)?,
         memory: kb.parse::<f32>().ok()? / kb_per_gib,
-        // CPU seconds spent during a sample of about one second.
-        cpu: (used.parse::<f32>().unwrap_or(0.0) / cores * 100.0).clamp(0.0, 100.0),
+        // The probe reports CPU seconds per elapsed second. Legacy probes assumed one second.
+        cpu: used
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .map(|rate| (rate / cores * 100.0).min(100.0)),
         status: some(status),
         active_at: seen.parse::<u64>().ok().map(|ms| ms / 1000),
         folder: some(folder),
