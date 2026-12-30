@@ -17,23 +17,23 @@ Milliseconds of CPU time on the main thread to draw one frame, and the instructi
 
 | Change on each frame | Graph | Before p50 | p95 | Now p50 | p95 | Instructions |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Pan | 1 queue, 51 nodes | 11.4 | 15.6 | 2.3 | 3.9 | 3.3× fewer |
-| | 4 queues, 89 nodes | 14.8 | 19.2 | 4.9 | 9.1 | 2.6× |
-| | Dense, 300 nodes | 29.5 | 41.2 | 13.3 | 18.9 | 2.1× |
-| | 999 nodes | 79.5 | 113.7 | 19.7 | 36.8 | 3.7× |
-| Zoom | 1 queue | 16.9 | 25.2 | 6.2 | 12.7 | 2.1× |
-| | 4 queues | 21.2 | 31.2 | 11.2 | 18.8 | 1.8× |
-| | Dense | 46.7 | 61.1 | 32.6 | 55.0 | 1.6× |
-| | 999 nodes | 131.6 | 198.2 | 33.1 | 63.1 | 4.5× |
-| Drag a card | 1 queue | 11.8 | 17.2 | 4.9 | 9.1 | 1.8× |
-| | 4 queues | 16.2 | 34.0 | 7.1 | 10.1 | 1.8× |
-| | Dense | 30.7 | 52.2 | 15.8 | 33.3 | 1.9× |
-| | 999 nodes | 84.3 | 121.6 | 20.3 | 31.7 | 3.5× |
-| One build leaves, one joins | 1 queue | 11.8 | 19.6 | 6.4 | 9.8 | 1.7× |
-| | 4 queues | 12.6 | 20.8 | 7.9 | 13.5 | 1.7× |
-| | Dense | 24.4 | 41.2 | 14.3 | 23.6 | 1.9× |
-| | 999 nodes | 64.4 | 264.0 | 21.3 | 31.3 | 3.1× |
-| Nothing | 4 queues | 14.2 | 20.0 | 6.1 | 11.0 | 2.6× |
+| Pan | 1 queue, 51 nodes | 6.4 | 6.7 | 1.6 | 1.7 | 3.3× fewer |
+| | 4 queues, 89 nodes | 8.7 | 9.2 | 2.9 | 3.2 | 2.6× |
+| | Dense, 300 nodes | 15.3 | 16.4 | 7.3 | 8.2 | 2.1× |
+| | 999 nodes | 43.8 | 45.6 | 10.3 | 13.4 | 3.7× |
+| Zoom | 1 queue | 8.8 | 10.6 | 4.4 | 6.5 | 2.0× |
+| | 4 queues | 11.8 | 13.8 | 6.9 | 8.7 | 1.7× |
+| | Dense | 21.2 | 24.8 | 14.6 | 18.6 | 1.6× |
+| | 999 nodes | 69.5 | 70.3 | 14.3 | 47.0 | 4.0× |
+| Drag a card | 1 queue | 6.3 | 7.8 | 2.6 | 2.9 | 1.8× |
+| | 4 queues | 8.6 | 9.0 | 4.0 | 4.3 | 1.9× |
+| | Dense | 15.2 | 16.4 | 7.7 | 8.9 | 1.9× |
+| | 999 nodes | 43.1 | 44.1 | 10.4 | 13.4 | 3.5× |
+| One build leaves, one joins | 1 queue | 6.5 | 6.9 | 2.6 | 2.9 | 1.8× |
+| | 4 queues | 8.8 | 9.4 | 4.0 | 4.6 | 1.7× |
+| | Dense | 15.3 | 16.5 | 7.6 | 8.8 | 1.9× |
+| | 999 nodes | 43.5 | 44.4 | 10.9 | 14.1 | 3.2× |
+| Nothing | 4 queues | 8.6 | 9.2 | 2.9 | 3.2 | 2.6× |
 
 The GPU took 1.1 to 4.4 ms at the median, the same before and after.
 
@@ -41,27 +41,27 @@ How much each frame works out again, on average:
 
 | Graph | Nodes drawn while panning | Routes found: pan | drag | one leaves, one joins |
 | --- | ---: | ---: | ---: | ---: |
-| 1 queue | 8 of 51 | 0 of 50 | 45 | 41 |
-| 4 queues | 33 of 89 | 0 of 85 | 37 | 47 |
-| Dense | 78 of 300 | 0 of 290 | 48 | 4 |
+| 1 queue | 8 of 51 | 0 of 50 | 43 | 35 |
+| 4 queues | 33 of 89 | 0 of 85 | 32 | 42 |
+| Dense | 78 of 300 | 0 of 290 | 49 | 10 |
 | 999 nodes | 15 of 999 | 0 of 333 | 1 | 1 |
 
 In the first three graphs the dragged card stands close to its machine, where the wires to many other cards pass.
 
-Live memory grew by 0.6 MB over 3,000 changes to four queues, from 25.6 MB. Most of it came in the first 1,000. After that it gains about 50 bytes per change, as it did before, from a source not yet traced.
+Live memory grew by 0.3 MB over 5,000 changes to four queues, from 25.6 MB. After the first 1,000 it gains about 60 bytes per change. It was 0.5 MB and about 90 bytes before. What keeps them is not yet traced.
 
 ### What is left
 
 - **Zooming** costs most. Text is drawn at a new size on every step, and GPUI has to rasterize its glyphs again. That was 28% of the frame with four queues.
-- **Crossing 68% zoom** changes how much detail cards show. That one frame draws every node, because only drawing tells their new height. With 999 nodes it can take more than 150 ms.
-- **300 dense nodes** miss 120 frames per second even when nothing changes, because 78 of them are in view. Drawing less detail, or not drawing unchanged cards again, would be next.
+- **Crossing 68% zoom** changes how much detail cards show. That one frame draws every node, because only drawing tells their new height. With 999 nodes it took 69 ms.
+- **300 dense nodes** need 7 to 8 ms even when nothing changes, because 78 of them are in view. That leaves little to spare at 120 frames per second. Drawing less detail, or not drawing unchanged cards again, would be next.
 - Finding routes is no longer visible in a profile of panning.
 
 ### Method
 
 Apple M1 with 8 cores and 16 GB, macOS 27.0.1, Rust 1.100.0, Cargo's optimized bench profile. A headless window of 1360×860 points draws through Metal with real text. [Graphs and changes](../crates/gpui-graph-bench/README.md) are fixed. Each number is the median of two runs, alternating between versions, with 10 samples per run.
 
-The machine was busy with other work, at a load average between 74 and 117. Compare the two versions rather than reading the times as what a quiet machine would do. Instruction counts hardly depend on load and say the same.
+Nothing else was building at the time, and the load average was below 6. Instruction counts hardly depend on load and say the same.
 
 These are measurements of the library with simplified cards, on official GPUI 0.3.0. GPUI Fast 0.1.24, which Fleet uses by default, does not compile with its benchmark support. A headless window also says nothing about input delay or how smoothly frames reach a display.
 
@@ -90,26 +90,26 @@ Times are wall-clock **microseconds** for 201 samples after 20 warmups, on the m
 
 | Cards | Wires | Sweep p50 | p95 | p99 | One dragged wire p50 | p95 | p99 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 15 | 5 | 12.21 | 14.04 | 14.83 | 5.00 | 7.29 | 12.38 |
-| 96 | 32 | 86.79 | 88.46 | 92.21 | 5.21 | 5.88 | 6.00 |
-| 97 | 32 | 86.71 | 90.42 | 107.42 | 5.21 | 6.21 | 6.92 |
-| 300 | 100 | 380.17 | 390.71 | 410.38 | 6.54 | 7.75 | 10.96 |
-| 999 | 333 | 2,289.33 | 2,329.67 | 2,390.46 | 9.17 | 10.08 | 10.67 |
+| 15 | 5 | 11.62 | 11.83 | 12.58 | 4.17 | 4.71 | 4.92 |
+| 96 | 32 | 79.71 | 80.04 | 80.33 | 4.54 | 4.79 | 4.83 |
+| 97 | 32 | 80.17 | 81.83 | 82.04 | 4.54 | 4.75 | 4.96 |
+| 300 | 100 | 356.83 | 358.38 | 363.79 | 5.67 | 5.88 | 5.92 |
+| 999 | 333 | 2,120.12 | 2,130.42 | 2,136.29 | 8.50 | 9.29 | 9.83 |
 
-This is the last of five runs, when the machine was quietest. In a busy one the 999-card sweep had a median of 2.89 ms and a p99 of 6.66 ms.
+This is the last of three runs. The second was within 2% at the median. The first took up to three times as long for the smallest graphs, while the processor was still speeding up.
 
 The synthetic rows have few local obstructions. Dense clusters can cost more. A full sweep still scans all cards per wire. The single-wire case isolates the cost of a changed connection and does not assume Fleet redraws just one wire. These measurements exclude port measurement, lane assignment, layout, painting, input and presentation. They cannot predict frame rate.
 
 ## Drawn machines
 
-Fleet draws each machine as a solid object, from geometry it works out itself. These are millions of CPU cycles for one frame of the sample fleet, without the GPU (median of five runs, release build, GPUI Fast 0.1.24, on a busy M1). "Cards" is commit `99f69ad`, which showed machines as cards with charts.
+Fleet draws each machine as a solid object, from geometry it works out itself. These are millions of CPU cycles for one frame of the sample fleet, without the GPU (median of five runs, release build, GPUI Fast 0.1.24, on the same M1). "Cards" is commit `99f69ad`, which showed machines as cards with charts.
 
 | Frame | Cards | Machines |
 | --- | ---: | ---: |
-| Nothing moved | 4.5 | 6.4 |
-| Pan | 6.2 | 7.2 |
-| Zoom | 9.4 | 8.8 |
-| One machine opens or closes | | 15.6 |
+| Nothing moved | 4.2 | 5.6 |
+| Pan | 5.6 | 6.2 |
+| Zoom | 8.5 | 7.9 |
+| One machine opens or closes | | 14.3 |
 
 Ten million cycles take about 3 ms on this processor. Zooming is no dearer because there is less text to draw at each size.
 
