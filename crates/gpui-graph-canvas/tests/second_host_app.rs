@@ -1,8 +1,7 @@
 //! Independent second-host GPUI integration proof.
 //!
 //! Mounts [`gpui_graph_canvas::GraphCanvasView`] inside a standalone GPUI host entity (`DeltaLabHost`)
-//! with ZERO dependency on `platinum-desktop`, `DesktopController`, `ComposerView`, `platinum-core`,
-//! or `platinum-theorem`.
+//! using only the public graph and canvas APIs.
 //!
 //! Verifies:
 //! 1. Custom [`ObjectOwner`], [`CanvasStore`], and [`ExecutionOwner`] implementations attached via
@@ -10,9 +9,9 @@
 //! 2. Consumer-registered [`OperationExecutor`], [`NodePresenter`], and [`EdgePresenter`].
 //! 3. Live [`DesignProfile`] switching (`compact_task` -> `spacious_editorial`) with measured
 //!    GPUI bounds feedback and inspectable [`ResolutionExplanation`].
-//! 4. Unified single-surface layout (`#gwb-unified-surface`) with non-overlapping floating bottom
+//! 4. Unified single-surface layout with non-overlapping floating bottom
 //!    steering bar (`viewport_bounds.bottom() <= bottom_overlay_bounds.top()`).
-//! 5. Corner minimap (`#gwb-corner-minimap`) active-node following, compact target selection,
+//! 5. Corner minimap active-node following, compact target selection,
 //!    **double-click expansion** into the full workspace, steering one named active worker while
 //!    its sibling remains untouched, and exposing the resulting canonical artifact on the canvas.
 

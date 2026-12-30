@@ -7,7 +7,7 @@
 //! - **Unified surface**: top chrome, viewport, and an optional bottom overlay share one plane, and
 //!   the overlay never covers the viewport.
 //! - **Direct manipulation**: see [`crate::gestures`].
-//! - **Corner minimap (`#gwb-corner-minimap`)**: live geometry and double-click expansion.
+//! - **Corner minimap**: live geometry and double-click expansion.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};

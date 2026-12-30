@@ -66,7 +66,7 @@ Dragging a card to the edge moves the canvas along. Settings decides whether scr
 ### What the connections mean
 
 - **Sample.** The five machines, runs and conversations are [invented](src/fixture.rs). History uses [explicit checkout records](src/history.rs) for the same run IDs. A shared branch proves neither a shared commit nor a dependency. The dashed path marks missing contact with the bench rig.
-- **Live.** [Opt in](docs/live-data.md) to a JSON file or specified machine probes. Fleet keeps the positions of surviving cards and updates assignments by ID. The queue is an example. History is available only in the sample. A [saved Delta status](docs/live-data.md#optional-delta-conversation-links) can link a run to its source conversation without copying messages.
+- **Live.** [Opt in](docs/live-data.md) to a JSON file or specified machine probes. Fleet keeps the positions of surviving cards and updates assignments by ID. The job used for capacity previews is an example. Machine build queues come from the reported status. History is available only in the sample. A [saved Delta status](docs/live-data.md#optional-delta-conversation-links) can link a run to its source conversation without copying messages.
 - **Preview.** The temporary wire compares memory, idle cores and disk. A measured shortage rules out a machine. Stale, missing or estimated readings cannot establish a fit. The [ranking](src/telemetry.rs) favors the largest remaining fraction of memory. Fleet never dispatches jobs.
 
 ## Use the canvas outside Fleet
@@ -79,6 +79,12 @@ cargo run --locked -p gpui-graph-canvas --no-default-features --features upstrea
 ```
 
 GPUI Kit 1.1.0 selects GPUI Fast 0.1.24 by default here. To exercise [upstream GPUI](https://zed.dev/blog/gpui-own-repository) 0.3.0 instead, disable the default features and select `upstream`. Keep the same backend for the host and canvas. The model crate has no GPUI dependency.
+
+### Updating an existing host
+
+The model crate is now `gpui-graph`. Update the dependency path to `crates/gpui-graph` and import `GraphOwner`, `GraphError` and `CanvasMode` from `gpui_graph`. The serialized canvas mode and existing graph data keep their previous format.
+
+In `CanvasChrome`, replace `header_drag: true` with `drag_by: DragBy::Header` and `false` with `DragBy::Grip`. Choose `DragBy::Node` for Fleet’s behavior. Use `..Default::default()` to inherit device-specific scrolling. Create captions with `CanvasCaption::new` or `CanvasCaption::centred`.
 
 ## Verify and record
 

@@ -13,7 +13,7 @@ Kept routes must equal what a fresh search finds. A [test](../tests/cases/canvas
 
 ### Results
 
-Milliseconds of CPU time on the main thread to draw one frame, and the instructions it retired. "Before" is commit `0a5966b`. Its library runs the same benchmark.
+Milliseconds of CPU time on the main thread to draw one frame, and the instructions it retired. "Before" is commit [`ed9dc4e`](https://github.com/Theoremrs/GPUI-Graph/commit/ed9dc4e60d204c597c5325d71ae2bb12c0570212). Its library runs the same benchmark.
 
 | Change on each frame | Graph | Before p50 | p95 | Now p50 | p95 | Instructions |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -102,7 +102,7 @@ The synthetic rows have few local obstructions. Dense clusters can cost more. A 
 
 ## Drawn machines
 
-Fleet draws each machine as a solid object, from geometry it works out itself. These are millions of CPU cycles for one frame of the sample fleet, without the GPU (median of five runs, release build, GPUI Fast 0.1.24, on the same M1). "Cards" is commit `99f69ad`, which showed machines as cards with charts.
+Fleet draws each machine as a solid object, from geometry it works out itself. These are millions of CPU cycles for one frame of the sample fleet, without the GPU (median of five runs, release build, GPUI Fast 0.1.24, on the same M1). "Cards" is commit [`f6caf98`](https://github.com/Theoremrs/GPUI-Graph/commit/f6caf98a5bbb0f8adf6db308c7360b87c9e62850), which showed machines as cards with charts.
 
 | Frame | Cards | Machines |
 | --- | ---: | ---: |

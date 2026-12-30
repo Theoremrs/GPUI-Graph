@@ -2,7 +2,7 @@
 //!
 //! Pairs with [`gpui_graph`] to provide:
 //! - [`GraphCanvasView`]: interactive canvas with one camera transform for nodes, wires, grid, and
-//!   input; React Flow's [`gestures`]; and a corner minimap (`#gwb-corner-minimap`).
+//!   input; React Flow's [`gestures`]; and a corner minimap.
 //! - [`GraphCanvasHost`]: adapter for the application that owns the graph.
 //! - [`NodePresenterRegistry`] & [`EdgePresenterRegistry`]: consumer-supplied node and edge
 //!   presentation.

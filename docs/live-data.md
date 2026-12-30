@@ -14,7 +14,7 @@ cargo run --locked -- --connect local/machines.json
 
 ## Add machines over SSH
 
-Each machine needs a unique name. Edit the list to include the machines you want to monitor.
+List up to 500 machines, each with a unique, nonempty name. Edit the list to include the machines you want to monitor.
 
 ```json
 {
@@ -39,9 +39,9 @@ cargo run --locked -- --discover > local/discovered.json
 ### What the probe returns
 
 - CPU, available memory, cores and free disk space on Linux and macOS.
-- Agent processes and the combined resource use of their descendants. Resident memory may double-count shared pages.
+- Agent processes and the combined resource use of their descendants. Resident memory may double-count shared pages. CPU usage is measured over the sampling interval. The probe uses the process start time along with its ID to distinguish replacements. On macOS this time has one-second precision.
 - Working folders, branches and the busiest child process when available.
-- Claude Code session names, activity and status when its session index is available.
+- Claude Code session names, activity and status when its session index has an update time that matches the lifetime of the process.
 - The machine's [build queue](#build-queues) when it runs Theorem's build scheduler.
 
 The probe does not return full command lines. The login and process namespace determine which sessions are visible. Folder names, branch names, session titles, hosts and screenshots may still reveal private work. Keep these files outside version control.
@@ -94,7 +94,7 @@ A machine can carry the scheduler's own status under `builds`, with an optional 
 
 Without `read_at_ms` there is no telling whether the queue still holds, so it is shown as possibly out of date.
 
-Give machines and runs stable, nonempty IDs, unique within each group. The run ID `queue` is reserved. Omit missing measurements. Readings older than 60 seconds no longer support a placement recommendation. After ten minutes of silence Fleet treats a machine as offline. The [reader](../src/live.rs) and [decision rules](../src/telemetry.rs) describe the full behavior.
+Give machines and runs stable, nonempty IDs, unique within each group. The run ID `queue` is reserved. Give each machine a positive core count and total memory. Omit missing measurements. Fleet ignores future samples, negative measurements, CPU above 100% and available memory above the total. Readings older than 60 seconds no longer support a placement recommendation. After ten minutes of silence Fleet treats a machine as offline. The [reader](../src/live.rs) and [decision rules](../src/telemetry.rs) describe the full behavior.
 
 ## Optional Delta conversation links
 
@@ -118,4 +118,4 @@ delta --json thread status "$THREAD_ID" --source "$SOURCE" --external-id "$SESSI
 
 The adapter accepts one status object or a JSON array. Retain only `operation`, `thread_id`, `producer.source`, `producer.external_id` and `access.state` from successful results, as in the fixture. Keep this file under the ignored `local/` directory. See the [reference status parser](https://github.com/zed-industries/delta-claude/blob/9ac24a11a82651559cf7c6bc30ccb024aadc96ea/hooks/cli/thread-commands.ts).
 
-[Matching](../src/delta.rs) requires exactly one run and one status for the producer, the same thread ID and recorded access of `granted`. A saved match does not guarantee current access. Fleet ignores supplied URLs and builds a [local Delta thread link](https://delta.dev/docs/cli/get-started) only for a single safe ID. Missing, ambiguous, malformed or mismatched evidence leaves the run unlinked. Both files are rechecked every three seconds.
+[Matching](../src/delta.rs) requires exactly one run and one status for the producer, the same thread ID and recorded access of `granted`. Only a status file modified within the last ten minutes can offer a link. A missing or future modification time, or a `"sample": true` flag in either the run’s `delta` object or the status, leaves the match visible without a link. A saved match does not guarantee current access. Fleet ignores supplied URLs and builds a [local Delta thread link](https://delta.dev/docs/cli/get-started) only for a single safe ID. Missing, ambiguous, malformed or mismatched evidence leaves the run unlinked. Both files are rechecked every three seconds.
