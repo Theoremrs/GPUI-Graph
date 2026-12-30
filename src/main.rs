@@ -247,14 +247,19 @@ fn read_live(path: &Path, status: Option<&Path>) -> Result<Snapshot, String> {
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     match status {
         None => Snapshot::parse(&text),
-        Some(file) => {
-            let saved = std::fs::read_to_string(file).unwrap_or_default();
-            // Without a time it was saved, a match is shown but never offered as a link.
-            let age = std::fs::metadata(file)
+        Some(path) => {
+            // A collector may replace the file while we read it. Take the modification time
+            // from the same open file so old evidence never inherits a newer file's age.
+            let Ok(file) = std::fs::File::open(path) else {
+                return Snapshot::parse(&text);
+            };
+            let age = file
+                .metadata()
                 .and_then(|file| file.modified())
                 .ok()
                 .and_then(|at| SystemTime::now().duration_since(at).ok())
                 .and_then(|age| u32::try_from(age.as_secs()).ok());
+            let saved = std::io::read_to_string(file).unwrap_or_default();
             Snapshot::with_status(&text, &Saved::parse(&saved, age))
         }
     }

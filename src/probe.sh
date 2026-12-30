@@ -1,38 +1,69 @@
 # Sent to a machine over SSH and run by its own `sh`. It only reads, writes no file, and prints
 # tab-separated facts. Command lines are looked at here to recognise an agent but never sent back,
 # because they can hold secrets.
-LC_ALL=C; export LC_ALL; PATH="$PATH:/usr/sbin:/sbin"; T=$(printf '\t')
+LC_ALL=C; TZ=UTC0; export LC_ALL TZ; PATH="$PATH:/usr/sbin:/sbin"; T=$(printf '\t')
 os=$(uname -s)
 say() { printf '%s\t%s\n' "$1" "$2"; }
 
-# pid, parent, resident KB, CPU seconds so far, command. On Linux the seconds include children that
-# have finished, which is where a compiler spends most of its time.
+# pid, parent, resident KB, cumulative CPU seconds, start marker, command.
+# Linux includes CPU from reaped children. Include the boot time in its tick-based marker.
+if [ "$os" = Linux ]; then
+  hz=$(getconf CLK_TCK); page=$(getconf PAGESIZE)
+  boot=$(awk '/^btime / { print $2 }' /proc/stat)
+fi
 processes() {
   if [ "$os" = Linux ]; then
-    cat /proc/[0-9]*/stat 2>/dev/null | awk -v hz="$(getconf CLK_TCK)" -v page="$(getconf PAGESIZE)" '
+    if [ "$#" -eq 0 ]; then set -- /proc/[0-9]*/stat
+    else set -- "/proc/$1/stat"; fi
+    cat "$@" 2>/dev/null | awk -v hz="$hz" -v page="$page" -v boot="$boot" '
       { open = index($0, "("); close_ = 0
         for (i = length($0); i > open; i--) if (substr($0, i, 1) == ")") { close_ = i; break }
         split(substr($0, close_ + 2), f, " ")
-        printf "%d %d %d %.2f %s\n", $1, f[2], f[22] * page / 1024, (f[12] + f[13] + f[14] + f[15]) / hz, substr($0, open + 1, close_ - open - 1) }'
+        if (open && close_ && hz > 0 && f[20] ~ /^[0-9]+$/)
+          printf "%d %d %d %.6f linux:%s:%s %s\n", $1, f[2], f[22] * page / 1024, (f[12] + f[13] + f[14] + f[15]) / hz, boot, f[20], substr($0, open + 1, close_ - open - 1) }'
   else
-    ps -axo pid=,ppid=,rss=,time=,comm= | awk '
-      { n = split($4, t, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + t[i]
-        name = $0; sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +/, "", name); sub(/.*\//, "", name)
-        printf "%d %d %d %.2f %s\n", $1, $2, $3, s, name }'
+    if [ "$#" -eq 0 ]; then set -- -ax
+    else set -- -p "$1"; fi
+    ps "$@" -o pid=,ppid=,rss=,time=,lstart=,comm= | awk '
+      NF >= 10 && $1 ~ /^[0-9]+$/ && $9 ~ /^[0-9]+$/ {
+        n = split($4, t, /[-:]/); s = 0
+        for (i = 1; i <= n; i++) s = s * (n == 4 && i == 2 ? 24 : 60) + t[i]
+        name = $0; for (i = 1; i <= 9; i++) sub(/^[[:space:]]*[^[:space:]]+/, "", name); sub(/^[[:space:]]+/, "", name); sub(/.*\//, "", name)
+        printf "%d %d %d %.6f mac:%s-%s-%02dT%s %s\n", $1, $2, $3, s, $9, $6, $7, $8, name }'
   fi
 }
 
+# Prefer monotonic uptime on Linux. A date implementation without fractional seconds still gives
+# measured elapsed wall time at second resolution. Use one clock source for both snapshots.
+clock=wall
+if [ "$os" = Linux ] && [ -r /proc/uptime ]; then clock=uptime; fi
+sample_time() {
+  if [ "$clock" = uptime ]; then
+    awk '{ print $1 }' /proc/uptime
+  else
+    (date +%s.%N 2>/dev/null || date +%s) | awk -F. '$1 ~ /^[0-9]+$/ {
+      if ($2 ~ /^[0-9]+$/) print $0; else print $1 }'
+  fi
+}
+
+before_at=$(sample_time)
 before=$(processes)
 if [ "$os" = Linux ]; then
-  busy() { awk '/^cpu / { idle = $5 + $6; all = 0; for (i = 2; i <= 9; i++) all += $i; print all, idle }' /proc/stat; }
+  busy() { awk '/^cpu / { idle = $5 + $6; all = 0; for (i = 2; i <= 9; i++) all += $i; printf "%.0f %.0f\n", all, idle }' /proc/stat; }
   first=$(busy); sleep 1; second=$(busy)
-  cpu=$(echo "$first $second" | awk '{ d = $3 - $1; if (d > 0) printf "%.1f", (d - $4 + $2) * 100 / d }')
+else
+  cpu=$(top -l 2 -s 1 -n 0 | awk '/^CPU usage/ { idle = $7 } END { sub(/%/, "", idle); if (idle != "") printf "%.1f", 100 - idle }')
+fi
+after_at=$(sample_time)
+after=$(processes)
+
+if [ "$os" = Linux ]; then
+  cpu=$(printf '%s %s\n' "$first" "$second" | awk '{ d = $3 - $1; if (d > 0) printf "%.1f", (d - $4 + $2) * 100 / d }')
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
   memory=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } /^MemFree:/ { f = $2 }
     END { printf "%s %s %s", t, (a == "" ? "-" : a), f }' /proc/meminfo)
   disk=$(df -Pk "$HOME" | awk 'END { print $4 }')
 else
-  cpu=$(top -l 2 -s 1 -n 0 | awk '/^CPU usage/ { idle = $7 } END { sub(/%/, "", idle); if (idle != "") printf "%.1f", 100 - idle }')
   cores=$(sysctl -n hw.ncpu)
   # What Activity Monitor leaves out of "Memory Used": neither app, wired nor compressed memory.
   memory=$(vm_stat | awk -v total="$(sysctl -n hw.memsize)" '
@@ -43,34 +74,51 @@ else
     END { printf "%.0f %.0f %.0f", total / 1024, (total - (app - purge + wired + packed) * page) / 1024, free * page / 1024 }')
   disk=$(df -Pk "$HOME" | awk 'END { print $4 }')
 fi
-after=$(processes)
 
 say os "$os"; say cores "$cores"; say cpu "$cpu"; say disk_kb "$disk"
 set -- $memory; say total_kb "$1"; say available_kb "$2"; say free_kb "$3"
 
 # Each agent with everything it started. An agent started by another agent counts towards it.
-agents=$({ echo "$before"; echo "--"; echo "$after"; } | awk -v os="$os" '
+agents=$(printf '%s\n--\n%s\n' "$before" "$after" | awk -v os="$os" -v first="$before_at" -v last="$after_at" '
   BEGIN { n = split("claude codex gemini opencode cursor-agent aider amp goose droid agy copilot qwen", a, " ")
-          for (i = 1; i <= n; i++) known[a[i]] = 1 }
+          for (i = 1; i <= n; i++) known[a[i]] = 1
+          if (first != "" && last != "") elapsed = last - first }
   $1 == "--" { later = 1; next }
-  { if (!($1 in parent)) parent[$1] = $2
-    if ($5 in known) agent[$1] = $5 }
-  !later { was[$1] = $4; next }
-  { parent[$1] = $2; rss[$1] = $3; now[$1] = $4; name[$1] = $5 }
+  NF < 5 { next }
+  !later { old_parent[$1] = $2; was[$1] = $4; old_start[$1] = $5; next }
+  { parent[$1] = $2; rss[$1] = $3; now[$1] = $4; started[$1] = $5; name[$1] = $6 }
+  function same(p) { return (p in started) && (p in old_start) && started[p] == old_start[p] }
   function owner(p,   top, hops) {
-    while (p > 1 && hops++ < 64) { if (p in agent) top = p; if (!(p in parent)) break; p = parent[p] }
+    while (p > 1 && p in parent && hops++ < 64) {
+      if (name[p] in known) top = p
+      p = parent[p]
+    }
     return top }
+  # Find where the kernel may have rolled a reaped process counter into a surviving ancestor.
+  function reaper(p,   hops) {
+    for (p = old_parent[p]; p > 1 && p in old_parent && hops++ < 64; p = old_parent[p])
+      if (same(p)) return p
+    return "" }
   END {
-    for (p in now) { top = owner(p); if (top == "") continue
-      spent = now[p] - was[p]; kb[top] += rss[p]; cpu[top] += spent
+    for (p in now) {
+      top = owner(p); if (top == "") continue
+      # A new or reused PID has its own counter, starting at zero.
+      spent = now[p] - (same(p) ? was[p] : 0)
+      kb[top] += rss[p]; cpu[top] += spent
       weight = spent * 1048576 + rss[p] / 1024
-      if (!(p in agent) && weight > most[top]) { most[top] = weight; doing[top] = name[p] } }
-    # A finished child has handed its seconds to its parent, so take back what it had before.
-    if (os == "Linux") for (p in was) if (!(p in now)) { top = owner(p); if (top != "") cpu[top] -= was[p] }
-    for (p in kb) if (p in now) printf "%d %s %d %.2f %s\n", p, agent[p], kb[p], (cpu[p] > 0 ? cpu[p] : 0), doing[p] }')
+      if (!(name[p] in known) && weight > most[top]) { most[top] = weight; doing[top] = name[p] }
+    }
+    if (os == "Linux") for (p in was) if (!same(p)) {
+      top = owner(reaper(p))
+      if (top != "") cpu[top] -= was[p]
+    }
+    for (p in kb) {
+      rate = elapsed > 0 ? sprintf("%.6f", (cpu[p] > 0 ? cpu[p] : 0) / elapsed) : "-"
+      printf "%d %s %d %s %s %s\n", p, name[p], kb[p], rate, started[p], doing[p]
+    } }')
 
 text_in() { tr -d '\n' < "$2" | sed -nE 's/.*"'"$1"'":"(([^"\\]|\\.)*)".*/\1/p'; }
-echo "$agents" | while read -r pid kind kb used doing; do
+printf '%s\n' "$agents" | while read -r pid kind kb used started doing; do
   [ -n "$pid" ] || continue
   if [ "$os" = Linux ]; then where=$(readlink "/proc/$pid/cwd" 2>/dev/null)
   else where=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'); fi
@@ -84,8 +132,11 @@ echo "$agents" | while read -r pid kind kb used doing; do
   if [ -n "$where" ] && [ "$where" != / ]; then
     branch=$(git -C "$where" symbolic-ref --short -q HEAD 2>/dev/null)
   fi
-  printf 'agent\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$pid" "$kind" "$kb" "$used" "$status" "$seen" "$(echo "$where" | tr "$T" ' ')" "$branch" "$doing" "$name"
+  # Metadata lookups happen after the snapshot. Drop a row if its PID has changed owners.
+  current=$(processes "$pid" | awk '{ print $5 }')
+  [ "$current" = "$started" ] || continue
+  printf 'agent\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$pid" "$kind" "$kb" "$used" "$status" "$seen" "$(echo "$where" | tr "$T" ' ')" "$branch" "$doing" "$name" "$started"
 done
 # The build scheduler's own list, where this machine has one. Its status names commands, folders and
 # owners, so nothing of it is passed on as it is. `keep` checks each part that leaves this machine:

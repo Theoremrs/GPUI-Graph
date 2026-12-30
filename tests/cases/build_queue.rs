@@ -176,7 +176,7 @@ fn a_board_becomes_builds_in_its_own_order_and_nothing_private_is_kept() {
     let board = json!({
         "slots": 1, "read_at_ms": 5, "free_gib": 1, "floor_gib": 25, "lowest_at": "/secret",
         "running": [{"handle": "sched1", "check": "cargo", "cwd": "/secret/app", "owner": "me",
-                     "command": "cargo build --token hunter2", "name": "Platinum"}],
+                     "command": "cargo build --token hunter2", "name": "Search"}],
         "waiting": [
             {"rank": "high", "sequence": 416, "handle": "sched9716", "check": "cargo"},
             {"rank": "normal", "sequence": 90, "handle": "b1c2", "check": "77aa"},
@@ -189,7 +189,7 @@ fn a_board_becomes_builds_in_its_own_order_and_nothing_private_is_kept() {
     assert_eq!(
         seen,
         [
-            ("Platinum", BuildState::Compiling),
+            ("Search", BuildState::Compiling),
             ("Cargo build", PLAIN),
             ("Build", PLAIN),
             // Little free space is not a reason. Only the scheduler's own word is.
@@ -341,6 +341,7 @@ fn a_live_file_takes_a_board_as_the_scheduler_prints_it() {
     };
     let dated = r#"{"slots":1,"running":[],"waiting":[{"handle":"a","check":"cargo"}],"read_at_ms":1015000}"#;
     let old = snapshot(&with(dated));
+    assert!(!old.fleet(1014).builds_on("two").is_current());
     assert!(old.fleet(1020).builds_on("two").is_current());
     assert!(!old.fleet(1100).builds_on("two").is_current());
     assert_eq!(old.fleet(1020).builds_on("one"), &BuildQueue::Unavailable);

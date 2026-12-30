@@ -58,7 +58,7 @@ impl LiveQueue {
             None => BuildQueue::Unavailable,
             Some((at, builds)) => BuildQueue::Known {
                 builds: builds.clone(),
-                current: !self.missed && age(*at, now) <= FRESH_FOR_S,
+                current: !self.missed && *at <= now && age(*at, now) <= FRESH_FOR_S,
             },
         }
     }
@@ -68,7 +68,7 @@ struct LiveRun {
     run: Run,
     active_at: Option<u64>,
     /// Memory in GB and percent of the machine's CPU, with the time they were read.
-    used: Option<(u64, f32, f32)>,
+    used: Option<(u64, f32, Option<f32>)>,
 }
 
 pub struct Snapshot {
@@ -217,18 +217,14 @@ impl Snapshot {
         let newest = self
             .machines
             .iter()
-            .filter_map(|machine| machine.samples.last())
+            .filter_map(|machine| machine.latest(now))
             .map(|sample| sample.at)
             .max();
         let machines: Vec<_> = self.machines.iter().map(|m| m.at(now)).collect();
         let current: BTreeSet<_> = self
             .machines
             .iter()
-            .filter(|m| {
-                m.samples
-                    .last()
-                    .is_some_and(|s| age(s.at, now) <= FRESH_FOR_S)
-            })
+            .filter(|m| m.latest(now).is_some_and(|s| age(s.at, now) <= FRESH_FOR_S))
             .map(|m| &m.id)
             .collect();
         Fleet {
@@ -246,10 +242,13 @@ impl Snapshot {
                         run.state = RunState::NoWord;
                         run.doing.clear();
                     }
-                    run.active_s = live.active_at.map(|at| age(at, now));
-                    if let Some((at, memory, cpu)) = live.used {
+                    run.active_s = live
+                        .active_at
+                        .filter(|&at| at <= now)
+                        .map(|at| age(at, now));
+                    if let Some((at, memory, cpu)) = live.used.filter(|&(at, ..)| at <= now) {
                         run.memory = Some(Reading::reported(memory, age(at, now)));
-                        run.cpu = Some(Reading::reported(cpu, age(at, now)));
+                        run.cpu = cpu.map(|rate| Reading::reported(rate, age(at, now)));
                     }
                     run
                 })
@@ -272,8 +271,13 @@ impl Snapshot {
 }
 
 impl LiveMachine {
+    // A future timestamp must not make a sample look freshly measured.
+    fn latest(&self, now: u64) -> Option<&Sample> {
+        self.samples[..self.samples.partition_point(|s| s.at <= now)].last()
+    }
+
     fn at(&self, now: u64) -> Machine {
-        let last = self.samples.last();
+        let last = self.latest(now);
         let silent_for = last.map_or(u64::MAX, |sample| now.saturating_sub(sample.at));
         let reading = |value: fn(&Sample) -> Option<f32>| {
             let sample = last?;
@@ -297,7 +301,11 @@ impl LiveMachine {
             name: self.name.clone(),
             kind: self.kind,
             system: self.system.clone(),
-            link: if let Some(why) = self
+            link: if last.is_some() && silent_for > OFFLINE_AFTER_S {
+                Link::Offline {
+                    last_seen_s: u32::try_from(silent_for).unwrap_or(u32::MAX),
+                }
+            } else if let Some(why) = self
                 .trouble
                 .as_ref()
                 .filter(|_| silent_for > u64::from(FRESH_FOR_S))
@@ -306,10 +314,6 @@ impl LiveMachine {
             } else if last.is_none() {
                 Link::NoAccess {
                     why: "No readings yet".into(),
-                }
-            } else if silent_for > OFFLINE_AFTER_S {
-                Link::Offline {
-                    last_seen_s: u32::try_from(silent_for).unwrap_or(u32::MAX),
                 }
             } else {
                 Link::Connected
@@ -359,7 +363,14 @@ fn run_of(agent: &Agent, machine: &str, at: u64) -> LiveRun {
         active_at: agent.active_at,
         used: Some((at, agent.memory, agent.cpu)),
         run: Run {
-            id: format!("{machine}/{}/{}", agent.kind, agent.pid),
+            id: {
+                let mut id = format!("{machine}/{}/{}", agent.kind, agent.pid);
+                if let Some(started) = &agent.started {
+                    id.push('/');
+                    id.push_str(started);
+                }
+                id
+            },
             machine: machine.into(),
             title,
             workspace: folder.into(),
@@ -400,17 +411,21 @@ fn text_of(value: &Value, key: &str) -> Result<String, String> {
 }
 
 fn number(value: &Value, key: &str) -> Option<f32> {
-    value[key].as_f64().map(|number| number as f32)
+    let number = value[key].as_f64()? as f32;
+    (number.is_finite() && number >= 0.0).then_some(number)
 }
 
 fn parse_machine(value: &Value) -> Result<LiveMachine, String> {
+    let total = number(value, "memory_total_gb")
+        .filter(|&gb| gb > 0.0)
+        .ok_or("expected positive `memory_total_gb`")?;
     let samples = list(value, "readings")?
         .iter()
         .map(|reading| {
             Ok(Sample {
                 at: reading["at"].as_u64().ok_or("a reading has no time")?,
-                cpu: number(reading, "cpu_percent"),
-                available: number(reading, "memory_available_gb"),
+                cpu: number(reading, "cpu_percent").filter(|&cpu| cpu <= 100.0),
+                available: number(reading, "memory_available_gb").filter(|&gb| gb <= total),
                 disk: number(reading, "disk_free_gb"),
             })
         })
@@ -429,8 +444,9 @@ fn parse_machine(value: &Value) -> Result<LiveMachine, String> {
         cores: value["cores"]
             .as_u64()
             .and_then(|cores| u16::try_from(cores).ok())
-            .ok_or("`cores` is missing")?,
-        total: number(value, "memory_total_gb").ok_or("`memory_total_gb` is missing")?,
+            .filter(|&cores| cores > 0)
+            .ok_or("expected positive `cores`")?,
+        total,
         samples,
         trouble: None,
         builds: queue_in(&value["builds"]),

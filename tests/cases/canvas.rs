@@ -287,7 +287,7 @@ fn modifier_clicks_inside_a_card_keep_keyboard_focus(cx: &mut TestAppContext) {
         assert_eq!(focused_card(cx), None, "the job keeps focus with {held:?}");
 
         bench.click_at(job, held, cx);
-        assert_eq!(bench.chosen(cx), [mini.clone()], "{held:?}");
+        assert_eq!(bench.chosen(cx), std::slice::from_ref(&mini), "{held:?}");
         assert_eq!(focused_card(cx), None, "the job keeps focus with {held:?}");
     }
 }

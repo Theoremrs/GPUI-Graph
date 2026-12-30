@@ -506,6 +506,39 @@ fn live_readings_age_and_what_is_not_reported_stays_unknown() {
 }
 
 #[test]
+fn readings_cannot_establish_a_fit_before_they_were_taken() {
+    let snapshot = snapshot(LIVE);
+    let early = snapshot.fleet(999);
+    let machine = early.machine("one").unwrap();
+    assert!(matches!(fit(machine, &early.queue[0]), Fit::CannotTell(_)));
+    assert_eq!(early.taken_at, None);
+    assert_eq!(early.run("r1").unwrap().state, telemetry::RunState::NoWord);
+    assert_eq!(early.run("r1").unwrap().active_s, None);
+    let between = snapshot.fleet(1010);
+    assert_eq!(
+        between.machine("one").unwrap().cpu,
+        Some(Reading::reported(40.0, 10))
+    );
+}
+
+#[test]
+fn impossible_measurements_do_not_count_as_capacity() {
+    let valid = LIVE.replace("86,", "12,").replace("5.0}", "50.0}");
+    let data = snapshot(&valid).fleet(1020);
+    assert!(matches!(
+        fit(&data.machines[0], &data.queue[0]),
+        Fit::Fits { .. }
+    ));
+    for (field, invalid) in [("12,", "-1,"), ("13.9", "27"), ("50.0}", "1e100}")] {
+        let data = snapshot(&valid.replace(field, invalid)).fleet(1020);
+        assert!(
+            matches!(fit(&data.machines[0], &data.queue[0]), Fit::CannotTell(_)),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn a_broken_live_file_is_refused() {
     assert!(live::Snapshot::parse("{").is_err());
     assert!(
@@ -647,6 +680,28 @@ fn a_machine_that_stops_answering_says_why_once_its_reading_is_old() {
     let gone = build(1000 + 61);
     assert_eq!(gone.absence().as_deref(), Some("Cannot be reached"));
     assert_eq!(gone.health().level, None);
+    assert!(matches!(build(1600).link, Link::NoAccess { .. }));
+    assert_eq!(build(1601).link, Link::Offline { last_seen_s: 601 });
+    assert_eq!(fit(&build(1601), &build_job()), Fit::No("Offline".into()));
+    assert!(matches!(
+        snapshot.fleet(1601).machine("Here").unwrap().link,
+        Link::NoAccess { .. }
+    ));
+}
+
+#[test]
+fn a_reused_pid_does_not_inherit_the_old_run() {
+    let hosts = hosts();
+    let mut snapshot = live::Snapshot::of(&hosts);
+    let mut report = collect::parse_report(PROBED).unwrap();
+    report.agents[0].started = Some("linux:100:10".into());
+    snapshot.record(&hosts[0], Ok(report.clone()), 1000);
+    let first = snapshot.fleet(1000).runs[0].id.clone();
+    snapshot.record(&hosts[0], Ok(report.clone()), 1015);
+    assert_eq!(first, snapshot.fleet(1015).runs[0].id);
+    report.agents[0].started = Some("linux:100:20".into());
+    snapshot.record(&hosts[0], Ok(report), 1030);
+    assert!(snapshot.fleet(1030).run(&first).is_none());
 }
 
 #[test]
@@ -659,6 +714,12 @@ fn machine_lists_and_answers_that_cannot_be_trusted_are_refused() {
     assert!(list(r#"{"name": "a", "ssh": "a b"}"#).is_err());
     assert!(list(r#"{"name": "a"}"#).is_err());
     assert!(list("").is_err());
+    assert!(list(r#"{"name":" ","local":true}"#).is_err());
+    let too_many = (0..=host::MOST_MACHINES)
+        .map(|i| format!(r#"{{"name":"machine-{i}","local":true}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    assert!(list(&too_many).is_err());
     let twice = r#"{"name": "a", "local": true}, {"name": "a", "ssh": "b"}"#;
     assert!(list(twice).is_err());
     assert!(collect::parse_report("os\tLinux\nend\tok\n").is_err());
@@ -1211,6 +1272,9 @@ fn a_shipped_example_never_offers_a_conversation_to_open() {
         .expect("the example does match");
     assert_eq!(thread.url(), None, "there is no such conversation");
     assert!(thread.evidence().contains("no conversation to open"));
+    let example_run = READINGS.replace(r#""delta": {"#, r#""delta": {"sample": true, "#);
+    let fleet = matched(&example_run, &status(), Some(0)).fleet(1020);
+    assert_eq!(fleet.runs[0].delta.as_ref().unwrap().url(), None);
 }
 
 #[test]
@@ -1330,3 +1394,5 @@ mod build_queue;
 mod canvas;
 #[path = "cases/machines.rs"]
 mod machines;
+#[path = "cases/probe.rs"]
+mod probe;

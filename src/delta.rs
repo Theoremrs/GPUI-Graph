@@ -106,7 +106,7 @@ pub fn matched_thread(binding: &Value, runs: &[Value], saved: &Saved) -> Option<
     }
     Some(Thread {
         id: id.to_owned(),
-        standing: if status["sample"] == true {
+        standing: if binding["sample"] == true || status["sample"] == true {
             Standing::Example
         } else {
             Standing::Saved(saved.age_s)
