@@ -209,8 +209,8 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         }
         self.select(placement_id, cx);
         let is_ours = !window.default_prevented();
-        // A field inside the node that was pressed keeps the focus it took.
-        if drag || is_ours {
+        // What was pressed inside the node keeps the focus it took.
+        if is_ours {
             self.focus_placement(placement_id, window, cx);
             window.prevent_default();
         }

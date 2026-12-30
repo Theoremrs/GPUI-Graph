@@ -280,7 +280,8 @@ impl RouteMemory {
 ///
 /// Those are measured in whole pixels, while the route remembers its ends more exactly. The line at
 /// either end takes its height from the route, so that it stays level, and so that wires from one
-/// port lie on top of each other.
+/// port lie on top of each other. A straight line can so miss the middle of the port at its far end
+/// by as much as the router allows for one, which is less than half a port dot.
 fn on_screen(
     route: &WireRoute,
     scale: f32,
@@ -438,7 +439,10 @@ impl WireLabelLayer {
             let (route, branch) = match ends[ix] {
                 None => {
                     let metrics = metrics.scaled(scale);
-                    let route = route_through(from.point, &spec.corners, to.point, metrics);
+                    // From where the other wires of this port leave it.
+                    let port = memory.end(&spec.from, on_canvas(from), rounding);
+                    let start = CanvasPoint::new(from.point.x, port.point.y * scale + camera.1);
+                    let route = route_through(start, &spec.corners, to.point, metrics);
                     let way = shared[ix];
                     let branch = way.map(|way| branch(&spec.corners, way, to.point, metrics));
                     (route, branch)

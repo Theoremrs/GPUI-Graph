@@ -52,7 +52,7 @@ If `theorem-build` is installed on a machine, the probe asks it for its status w
 
 A filter runs on the machine and passes on only the scheduler's handle for each build, its place, whether it waits for disk space, and the name of its Git repository. Commands, folders, owners and process IDs stay there. The status contains no build names. A build without a repository name appears as **Cargo build** or **Build**.
 
-The readings above do not depend on the scheduler. If it is missing, answers with something else or takes longer than five seconds, the machine still reports and its card says **Build queue unavailable**. A queue Fleet has read before stays visible as **Build queue may be out of date**.
+The readings above do not depend on the scheduler. If it is missing, answers with something else or takes longer than five seconds, the machine still reports. Below its name it says **Build queue unavailable** while you show its queue. A queue Fleet has read before stays visible as **Build queue may be out of date**.
 
 The probe runs in a login's plain `sh`. If the scheduler's state is in another place set only in an interactive shell profile, such as `THEOREM_BUILD_ROOT`, the probe reads the default place instead.
 
@@ -98,7 +98,7 @@ Give machines and runs stable, nonempty IDs, unique within each group. The run I
 
 ## Optional Delta conversation links
 
-This is a read-only import for the JSON path. Fleet reads a second local file containing the relevant fields of saved `delta --json thread status` results. Fleet never runs the CLI, signs in, reads messages, joins a thread or posts. Only an explicit click on **Open conversation in Delta** hands a local thread link to macOS.
+This is a read-only import for the JSON path. Fleet reads a second local file containing the relevant fields of saved `delta --json thread status` results. Fleet never runs the CLI, signs in, reads messages, joins a thread or posts. Only an explicit click on **Open in Delta** hands a local thread link to macOS.
 
 Try the [invented run](../tests/fixtures/readings.json) and [matching status](../tests/fixtures/delta-status.json) without a CLI or an account.
 

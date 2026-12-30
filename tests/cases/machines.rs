@@ -401,3 +401,51 @@ fn every_kind_in_the_documentation_can_be_asked_for() {
         assert_eq!(Kind::named(name), Some(kind));
     }
 }
+
+#[gpui_kit::test]
+fn what_is_pressed_on_a_card_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    let previewed = |cx: &mut TestAppContext| {
+        bench.with(cx, |app, _, cx| {
+            let host = app.read(cx).host().read(cx);
+            host.preview().map(|preview| preview.job.id.clone())
+        })
+    };
+    let job = bench.with(cx, |_, window, _| {
+        window.find("fleet-job-docs").bounds().center()
+    });
+    bench.click(job, 1, cx);
+    assert_eq!(previewed(cx).as_deref(), Some("docs"));
+    bench.press("enter", cx);
+    assert_eq!(
+        previewed(cx).as_deref(),
+        Some("docs"),
+        "the job, not its card"
+    );
+}
+
+#[gpui_kit::test]
+fn runs_and_builds_leave_a_machine_on_one_line(cx: &mut TestAppContext) {
+    let bench = Bench::open(WIDE, cx);
+    bench.toggle(MINI, cx);
+    let mini = bench.card(&machine_of(MINI), cx);
+    for (pan, zoom) in [(0.0, 1.0), (0.4, 1.0), (0.3, 0.5), (0.7, 2.0)] {
+        let starts: Vec<f32> = bench.with(cx, |app, window, cx| {
+            let canvas = app.read(cx).canvas().clone();
+            canvas.update(cx, |canvas, cx| {
+                let mut camera = canvas.transform();
+                (camera.pan_y, camera.zoom) = (camera.pan_y + pan, zoom);
+                canvas.set_transform(camera, cx);
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let wires = canvas.read(cx).resolved_wires();
+            let ours = wires.iter().filter(|wire| wire.from.placement_id == mini);
+            ours.map(|wire| wire.route.start.y).collect()
+        });
+        assert!(starts.len() > 2, "a run and its builds");
+        for start in &starts {
+            assert!((start - starts[0]).abs() < 0.01, "{pan} {zoom}: {starts:?}");
+        }
+    }
+}

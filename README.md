@@ -56,6 +56,7 @@ cargo run --locked -- --replay tests/fixtures/full-disk.json
 | --- | --- |
 | Pan | Drag the canvas, or scroll with two fingers |
 | Zoom | Pinch, turn a mouse wheel, hold **⌘** and scroll, or double-click the canvas |
+| Open a card | Double-click it, or press **Enter** |
 | Move a card | Drag it from anywhere, or use the arrow keys (**Shift** for larger steps) |
 | Select several cards | **⌘**- or **Shift**-click them, or hold **Shift** and draw a box |
 | Clear the selection | Click the canvas |
