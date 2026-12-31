@@ -29,8 +29,8 @@ tempfile.workspace = true
 [workspace]
 resolver = "2"
 members = ["crates/gpui-graph-history", "crates/gpui-graph", "crates/gpui-graph-canvas"]
-# Measured on its own, see its README.
-exclude = ["crates/gpui-graph-bench"]
+# Measured on its own, see its README; vendored gpui patch is wired via [patch.crates-io].
+exclude = ["crates/gpui-graph-bench", "vendor/gpui-0.3.0-pr1280"]
 
 [workspace.package]
 version = "1.0.0"
@@ -71,3 +71,10 @@ ropey = { opt-level = 3 }
 
 [profile.release]
 strip = "symbols"
+
+# Backport zed-industries/gpui#1280 (29b8dc47) onto crates.io gpui 0.3.0 so the
+# coherent 0.3.0 upstream family works with gpui-kit 1.1.0 without colliding with
+# gpui-fast's `links = "gpui"`. Default `fast` builds do not activate `gpui`.
+# See docs/git-renderer.md and vendor/gpui-0.3.0-pr1280/PATCH-PR1280.md.
+[patch.crates-io]
+gpui = { path = "vendor/gpui-0.3.0-pr1280" }

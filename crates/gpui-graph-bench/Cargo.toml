@@ -36,3 +36,8 @@ redundant_clone = "deny"
 
 [profile.release]
 strip = "symbols"
+
+# Same patched gpui 0.3.0 (zed-industries/gpui#1280 / 29b8dc47 backport) as root.
+# See docs/git-renderer.md and scripts/git-renderer.sh for stock 0.3.0 A/B comparison.
+[patch.crates-io]
+gpui = { path = "../../vendor/gpui-0.3.0-pr1280" }
