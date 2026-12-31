@@ -151,6 +151,7 @@ impl GitRunner {
             "--no-pager",
             "--no-optional-locks",
             "--literal-pathspecs",
+            "--no-replace-objects",
             "-c",
             "core.fsmonitor=false",
             "-c",

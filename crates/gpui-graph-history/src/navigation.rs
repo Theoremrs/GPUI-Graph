@@ -362,8 +362,29 @@ impl<S> NavigationHistory<S> {
     /// Remove Back and Forward entries matching `predicate`.
     pub fn purge_where(&mut self, predicate: impl Fn(&Entry<S>) -> bool) -> usize {
         let before = self.back.len() + self.forward.len();
-        self.back.retain(|entry| !predicate(entry));
-        self.forward.retain(|entry| !predicate(entry));
+        for stack in [&mut self.back, &mut self.forward] {
+            let old_len = stack.len();
+            stack.retain(|entry| !predicate(entry));
+            if stack.len() == old_len {
+                continue;
+            }
+            // Removing the middle of A → revoked → A can create a no-op Back
+            // or Forward step. Keep the state nearest to the current location.
+            stack.dedup_by(|near, far| {
+                if near.same_place(far) {
+                    std::mem::swap(near, far);
+                    true
+                } else {
+                    false
+                }
+            });
+            if stack
+                .last()
+                .is_some_and(|entry| entry.same_place(&self.current))
+            {
+                stack.pop();
+            }
+        }
         before - (self.back.len() + self.forward.len())
     }
 }

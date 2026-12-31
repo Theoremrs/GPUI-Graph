@@ -713,7 +713,7 @@ fn incremental_reads_path_filter_preserves_parents_indexing_and_refresh() {
     let direct_touching = repo
         .commits_touching_path(&c4, "target.rs", false, None)
         .expect("commits_touching_path");
-    assert_eq!(direct_touching, vec![c4.clone(), c1.clone()]);
+    assert_eq!(direct_touching, vec![c4.clone(), c1]);
 
     // 5. TextIndex unambiguous short OIDs
     let snap1 = repo.snapshot(None, None).expect("snap1");
@@ -770,12 +770,11 @@ fn dag_parity_matches_git_rev_list_and_handles_synthetic_agent_stress() {
          stress test\n\n",
     );
 
-    let mut mark_id = 2usize;
     let mut main_tip = 1usize;
     let mut active_forks: Vec<usize> = Vec::new();
 
     // 1,000 simulated agent identities with parallel work, forks, retries, and merges
-    for agent in 1..=1000usize {
+    for (mark_id, agent) in (2usize..).zip(1..=1000usize) {
         let ts = 1700000000 + agent * 60;
         let msg = format!("[TEST DATA] agent-{agent:04} task");
         if agent % 10 == 0 && !active_forks.is_empty() {
@@ -830,7 +829,6 @@ fn dag_parity_matches_git_rev_list_and_handles_synthetic_agent_stress() {
             ));
             main_tip = mark_id;
         }
-        mark_id += 1;
     }
 
     let mut import_cmd = Command::new("git");
@@ -1104,7 +1102,7 @@ fn regression_fixes_s2_s3_s4_and_m1_m2_m3_m4() {
     let raw_touch = repo_m2
         .commits_touching_raw_path(&m2_head, &raw_p, false, None)
         .unwrap();
-    assert_eq!(raw_touch, vec![m2_head.clone(), m2_root.clone()]);
+    assert_eq!(raw_touch, vec![m2_head.clone(), m2_root]);
 
     let raw_win = repo_m2
         .read_commits_window(
@@ -1162,4 +1160,148 @@ fn regression_fixes_s2_s3_s4_and_m1_m2_m3_m4() {
         "expected UnavailableObject for missing historical path, got {missing_err:?}"
     );
     assert!(missing_err.is_missing_object());
+}
+
+#[test]
+fn replace_graft_is_reported_in_boundaries_without_altering_parents_or_comparisons() {
+    let (_tmp, repo_dir) = init_base_repo();
+
+    write_file(&repo_dir.join("a.txt"), b"from c1\n");
+    git(&repo_dir, &["add", "."]);
+    git(&repo_dir, &["commit", "-m", "c1"]);
+    let c1 = git(&repo_dir, &["rev-parse", "HEAD"]);
+
+    write_file(&repo_dir.join("b.txt"), b"from c2\n");
+    git(&repo_dir, &["add", "."]);
+    git(&repo_dir, &["commit", "-m", "c2"]);
+    let c2 = git(&repo_dir, &["rev-parse", "HEAD"]);
+
+    write_file(&repo_dir.join("c.txt"), b"from c3\n");
+    git(&repo_dir, &["add", "."]);
+    git(&repo_dir, &["commit", "-m", "c3"]);
+    let c3 = git(&repo_dir, &["rev-parse", "HEAD"]);
+
+    // Graft c3 directly onto c1, bypassing c2 via refs/replace/*.
+    git(&repo_dir, &["replace", "--graft", &c3, &c1]);
+
+    let repo = Repository::open(&repo_dir).expect("open repo with replace graft");
+
+    // 1. Replacement ref MUST remain visible in boundaries().
+    let bounds = repo.boundaries().expect("boundaries");
+    assert_eq!(
+        bounds.replace_refs.len(),
+        1,
+        "boundaries() must report the active replace ref"
+    );
+
+    // 2. Snapshot topology & ordered parents MUST preserve original commits and parents.
+    let snap = repo.snapshot(None, None).expect("snapshot");
+    let oids: Vec<&str> = snap.commits.iter().map(|c| c.oid.as_str()).collect();
+    assert_eq!(
+        oids,
+        vec![c1.as_str(), c2.as_str(), c3.as_str()],
+        "snapshot must preserve original commits without applying replace grafts"
+    );
+    assert_eq!(
+        snap.commit(&c3).expect("c3 in snapshot").parents,
+        vec![c2.clone()],
+        "c3 must retain its original parent c2, not grafted parent c1"
+    );
+
+    // 3. Single commit read and full DAG parity MUST keep original parent order.
+    let read_c3 = repo.read_commit(&c3).expect("read_commit c3");
+    assert_eq!(read_c3.parents, vec![c2.clone()]);
+
+    let dag = repo.read_dag(&c3).expect("read_dag");
+    assert_eq!(dag.nodes.len(), 3);
+    assert_eq!(dag.first_parent_oids, vec![c3.clone(), c2.clone(), c1]);
+    let dag_c3 = dag.nodes.iter().find(|n| n.oid == c3).expect("dag c3");
+    assert_eq!(dag_c3.parents, vec![c2.clone()]);
+
+    // 4. Default comparison of c3 MUST compare against original parent c2 (only c.txt, not b.txt).
+    let cmp = repo.compare(&c3, None, 64 * 1024).expect("compare c3");
+    assert_eq!(cmp.parent, c2);
+    assert_eq!(cmp.paths, vec!["c.txt".to_string()]);
+}
+
+#[test]
+fn partial_clone_reports_boundary_and_never_lazy_fetches() {
+    let tmp = TempDir::new().expect("tempdir");
+    let origin = tmp.path().join("origin");
+    fs::create_dir_all(&origin).expect("mkdir origin");
+    git(&origin, &["init", "-b", "main"]);
+    git(&origin, &["config", "user.name", "Ada"]);
+    git(&origin, &["config", "user.email", "ada@example.test"]);
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+
+    write_file(&origin.join("tracked.txt"), b"version one\n");
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "-m", "c1"]);
+    let c1 = git(&origin, &["rev-parse", "HEAD"]);
+
+    write_file(&origin.join("tracked.txt"), b"version two\n");
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "-m", "c2"]);
+    let c2 = git(&origin, &["rev-parse", "HEAD"]);
+
+    // Blobless partial clone with --no-checkout while origin remains reachable on disk.
+    let partial = tmp.path().join("partial");
+    let origin_url = format!("file://{}", origin.display());
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "--filter=blob:none",
+            "--no-checkout",
+            &origin_url,
+            partial.to_str().unwrap(),
+        ],
+    );
+
+    let before = capture_tree_state(&partial);
+
+    let repo = Repository::open(&partial).expect("open partial clone");
+    let bounds = repo.boundaries().expect("boundaries");
+    assert!(
+        bounds.is_partial_clone,
+        "partial clone must be reported in boundaries()"
+    );
+
+    // Commit/tree metadata is local and readable without fetching.
+    let snap = repo
+        .snapshot(None, None)
+        .expect("snapshot on partial clone");
+    assert_eq!(
+        snap.commits
+            .iter()
+            .map(|c| c.oid.as_str())
+            .collect::<Vec<_>>(),
+        vec![c1.as_str(), c2.as_str()]
+    );
+
+    // Reading a missing blob MUST fail as UnavailableObject and NEVER lazy-fetch from origin.
+    let blob_err = repo
+        .read_blob_lines(&c2, "tracked.txt", 1, 1)
+        .expect_err("missing promisor blob must not lazy fetch");
+    assert!(
+        matches!(blob_err, LocalError::UnavailableObject { .. }),
+        "expected UnavailableObject on missing partial-clone blob, got {blob_err:?}"
+    );
+    assert!(!blob_err.recovery_message().is_empty());
+
+    // Comparing commits whose blobs are missing MUST also fail without lazy-fetching.
+    let cmp_err = repo
+        .compare(&c2, None, 4096)
+        .expect_err("diff needing missing promisor blobs must not lazy fetch");
+    assert!(
+        matches!(cmp_err, LocalError::UnavailableObject { .. }),
+        "expected UnavailableObject on partial-clone diff, got {cmp_err:?}"
+    );
+
+    // Verify zero objects/packs were downloaded into the partial clone.
+    let after = capture_tree_state(&partial);
+    assert_eq!(
+        before, after,
+        "partial clone must remain byte-for-byte unchanged (no lazy fetch)"
+    );
 }

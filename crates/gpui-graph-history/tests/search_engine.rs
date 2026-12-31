@@ -500,7 +500,7 @@ fn incremental_merging_dedup_highlight_preservation_and_stale_generation_rejecti
             payload: "top".into(),
         },
     };
-    let mut hit_mid_dup = hit_mid.clone();
+    let mut hit_mid_dup = hit_mid;
     hit_mid_dup.rank = MatchRank::new(MatchTier::Phrase, FieldStrength::Primary, 0);
 
     assert!(session.apply_batch(SearchBatch {

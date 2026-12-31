@@ -1003,6 +1003,7 @@ mod tests {
         assert!(args.contains(&OsStr::new("--no-pager")));
         assert!(args.contains(&OsStr::new("--no-optional-locks")));
         assert!(args.contains(&OsStr::new("--literal-pathspecs")));
+        assert!(args.contains(&OsStr::new("--no-replace-objects")));
         assert!(args.contains(&OsStr::new("log.showSignature=false")));
         assert!(args.contains(&OsStr::new("core.pager=cat")));
         assert!(args.contains(&OsStr::new("core.fsmonitor=false")));
