@@ -17,6 +17,8 @@ VENDOR_DIR="$REPO_ROOT/vendor/gpui-0.3.0-pr1280"
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 export RUSTC="${RUSTC:-$(rustup which --toolchain "$TOOLCHAIN" rustc)}"
+export RUSTDOC="${RUSTDOC:-$(rustup which --toolchain "$TOOLCHAIN" rustdoc)}"
+export PATH="$(dirname "$RUSTC"):$PATH"
 
 run_cargo() {
   rustup run "$TOOLCHAIN" cargo "$@"

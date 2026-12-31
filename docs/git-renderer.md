@@ -102,7 +102,7 @@ gpui v0.3.0 (<repo>/vendor/gpui-0.3.0-pr1280)
 
 ## 5. Reproducible Build, Verification & Comparison Commands
 
-Always run with Rust `1.100.0` and a single shared target directory (`CARGO_TARGET_DIR="$PWD/target"`). If Homebrew's `rustc` precedes `~/.cargo/bin` on `PATH`, set `RUSTC="$(rustup which --toolchain 1.100.0 rustc)"` (which `scripts/git-renderer.sh` sets automatically).
+Always run with Rust `1.100.0` and a single shared target directory (`CARGO_TARGET_DIR="$PWD/target"`). If Homebrew's `rustc`/`rustdoc` precede `~/.cargo/bin` on `PATH`, prepend `$(dirname "$(rustup which --toolchain 1.100.0 rustc)")` to `PATH` (which `scripts/git-renderer.sh` does automatically alongside `RUSTC` and `RUSTDOC`).
 
 ```sh
 # 1. Verify active trees, bench feature hygiene, PR #1280 marker, and small_quad regression test
