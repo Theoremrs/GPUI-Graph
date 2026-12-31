@@ -10,6 +10,8 @@ mod palette;
 #[path = "app/workspace.rs"]
 mod workspace;
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_graph::{
@@ -24,14 +26,16 @@ use gpui_graph_history::navigation::{EscapeAction, Feature, Lens, Tab, resolve_e
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Selectable as _, Sizable as _, StyledExt as _, TitleBar, h_flex, v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, Menu, MenuItem, MouseButton, MouseMoveEvent, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions, div,
-    prelude::FluentBuilder as _, px, rems,
+    App, AppContext as _, Context, Entity, EntityInputHandler as _, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, Keystroke, Menu, MenuItem,
+    MouseButton, MouseMoveEvent, ParentElement as _, Render, Role, StatefulInteractiveElement as _,
+    Styled as _, Subscription, WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
+    rems,
 };
 
 use crate::host::{FleetHost, RUN_ROW_GAP, Subject, View};
@@ -95,7 +99,9 @@ actions!(
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("escape", StepBack, None),
+        // Scoped to !Input so text fields and active IME compositions handle Escape before
+        // shell-level Escape routing runs (§4).
+        KeyBinding::new("escape", StepBack, Some(NON_INPUT_CONTEXT)),
         KeyBinding::new("cmd-k", OpenSearch, None),
         KeyBinding::new("cmd-[", NavigateBack, None),
         KeyBinding::new("cmd-]", NavigateForward, None),
@@ -217,6 +223,22 @@ fn is_compact(window: &Window) -> bool {
     f32::from(window.viewport_size().width) < 1100.0
 }
 
+fn is_plain_escape(keystroke: &Keystroke) -> bool {
+    keystroke.key == "escape"
+        && !keystroke.modifiers.control
+        && !keystroke.modifiers.alt
+        && !keystroke.modifiers.platform
+        && !keystroke.modifiers.function
+        && !keystroke.modifiers.shift
+}
+
+fn is_input_focused(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|ctx| ctx.contains("Input"))
+}
+
 fn profile(compact: bool) -> DesignProfile {
     let (minimap_width_px, minimap_height_px) = if compact {
         (128.0, 92.0)
@@ -270,11 +292,49 @@ pub struct FleetApp {
     last_fleet_sig: (bool, usize, usize, Option<String>),
     /// Off while a recorder or test steps the camera itself.
     pub real_time: bool,
+    ime_escape_consumed: Rc<Cell<bool>>,
+    _input_observer: Subscription,
+    _ime_escape_interceptor: Subscription,
     _focus: Subscription,
 }
 
 impl FleetApp {
     pub fn new(fleet: Fleet, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let tracked_inputs: Rc<RefCell<Vec<WeakEntity<InputState>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let tracked_for_observer = Rc::clone(&tracked_inputs);
+        let input_observer = cx.observe_new::<InputState>(move |_, _, cx| {
+            let mut inputs = tracked_for_observer.borrow_mut();
+            inputs.retain(|weak| weak.upgrade().is_some());
+            inputs.push(cx.entity().downgrade());
+        });
+
+        let ime_escape_consumed = Rc::new(Cell::new(false));
+        let consumed_for_interceptor = Rc::clone(&ime_escape_consumed);
+        let window_handle = window.window_handle();
+        let ime_escape_interceptor = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != window_handle {
+                return;
+            }
+            consumed_for_interceptor.set(false);
+            if !is_plain_escape(&event.keystroke) {
+                return;
+            }
+            let focused_composing = {
+                let mut inputs = tracked_inputs.borrow_mut();
+                inputs.retain(|weak| weak.upgrade().is_some());
+                inputs.iter().filter_map(WeakEntity::upgrade).find(|input| {
+                    let state = input.read(cx);
+                    state.focus_handle(cx).is_focused(window) && state.is_composing()
+                })
+            };
+            if let Some(input) = focused_composing {
+                input.update(cx, |state, cx| state.unmark_text(window, cx));
+                consumed_for_interceptor.set(true);
+                cx.stop_propagation();
+            }
+        });
+
         let compact = is_compact(window);
         let last_fleet_sig = fleet_signature(&fleet);
         let host = cx.new(|_| FleetHost::new(fleet));
@@ -343,6 +403,9 @@ impl FleetApp {
             last_tick: None,
             last_fleet_sig,
             real_time: true,
+            ime_escape_consumed,
+            _input_observer: input_observer,
+            _ime_escape_interceptor: ime_escape_interceptor,
             _focus: focus,
         }
     }
@@ -985,6 +1048,34 @@ impl FleetApp {
         self.host.update(cx, |host, cx| host.next_attention(cx));
     }
 
+    fn handle_git_drawer_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !is_plain_escape(&event.keystroke) || !is_input_focused(window) {
+            return;
+        }
+        // 1. Topmost transient surface still takes precedence over an underlying drawer input (§4).
+        if self.dismiss_search(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.git.active_popover.take().is_some() {
+            self.recover_focus(window, cx);
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        // 2. Exit the focused drawer text input (e.g. git-compare-base) and return focus to the
+        // inspector tab without leaving Details; a second Escape outside Input then transitions
+        // Details -> History (§4).
+        self.recover_focus(window, cx);
+        cx.notify();
+        cx.stop_propagation();
+    }
+
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 1. Dismiss topmost transient search palette or focused dock first.
         if self.dismiss_search(window, cx) {
@@ -1122,6 +1213,11 @@ impl Render for FleetApp {
             .size_full()
             .bg(background)
             .text_color(foreground)
+            .capture_key_down(cx.listener(|app, _, _, cx| {
+                if app.ime_escape_consumed.replace(false) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, window, cx| {
                 if let Some((start_x, start_w)) = app.git.drawer_resizing {
                     let delta = start_x - f32::from(event.position.x);
@@ -1366,6 +1462,7 @@ impl Render for FleetApp {
                                 .aria_label("Git inspector")
                                 .key_context(GIT_KEY_CONTEXT)
                                 .track_focus(&self.git_drawer_focus)
+                                .on_key_down(cx.listener(Self::handle_git_drawer_key_down))
                                 .w(px(drawer_w))
                                 .h_full()
                                 .flex_shrink_0()
@@ -1398,6 +1495,7 @@ impl Render for FleetApp {
                             .aria_label("Git inspector")
                             .key_context(GIT_KEY_CONTEXT)
                             .track_focus(&self.git_drawer_focus)
+                            .on_key_down(cx.listener(Self::handle_git_drawer_key_down))
                             .absolute()
                             .top_0()
                             .bottom_0()

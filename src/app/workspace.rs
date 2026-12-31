@@ -2450,6 +2450,7 @@ impl FleetApp {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Bounds, TestAppContext, WindowBounds, WindowOptions, px, size};
 
     use super::*;
@@ -2781,5 +2782,347 @@ mod tests {
             );
         })
         .expect("verify compute Back restoration");
+    }
+
+    #[gpui_kit::test]
+    fn escape_in_compare_input_keeps_details_and_second_escape_switches_to_history(
+        cx: &mut TestAppContext,
+    ) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use gpui_kit::component::input::InputState;
+        use gpui_kit::{EntityInputHandler as _, Focusable as _, WeakEntity};
+
+        let tracked_inputs: Rc<RefCell<Vec<WeakEntity<InputState>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let tracked_for_obs = Rc::clone(&tracked_inputs);
+
+        let opening = cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+            let sub = cx.observe_new::<InputState>(move |_, _, cx| {
+                let mut list = tracked_for_obs.borrow_mut();
+                list.retain(|weak| weak.upgrade().is_some());
+                list.push(cx.entity().downgrade());
+            });
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1360.0), px(860.0)),
+                ))),
+                ..Default::default()
+            };
+            let task = gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut app = FleetApp::new(fixture::fleet(), window, cx);
+                    app.real_time = false;
+                    app
+                })
+            });
+            (sub, task)
+        });
+        let (_sub, open_task) = opening;
+        let (window, app) = cx
+            .foreground_executor()
+            .block_test(open_task)
+            .expect("open window");
+
+        let focused_input = |window: &Window, cx: &App| {
+            tracked_inputs
+                .borrow()
+                .iter()
+                .filter_map(WeakEntity::upgrade)
+                .find(|entity| entity.read(cx).focus_handle(cx).is_focused(window))
+        };
+
+        // Open Zed example in Details on 9bf75d5, expand compare panel, and focus git-compare-base.
+        cx.update_window(window, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.open_example(window, cx);
+                app.select_git(
+                    "commit:9bf75d543485f1778362fedf27faf245146da531",
+                    true,
+                    window,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert_eq!(app.read(cx).git.location.tab, Tab::Details);
+
+            window.click("git-compare-toggle", cx);
+            window.render_frame(cx);
+        })
+        .expect("open compare panel");
+
+        // Next user interaction (separate update so GPUI flushes EntityCreated effects for compare_input).
+        cx.update_window(window, |_, window, cx| {
+            window.click("git-compare-base", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("git-compare-base").focused(), Some(true));
+
+            // Type a draft into the compare input (not composing).
+            window.input("d5b", cx);
+            window.render_frame(cx);
+            let cmp_input = focused_input(window, cx).expect("compare input should be focused");
+            assert_eq!(cmp_input.read(cx).value(), "d5b");
+            assert!(!cmp_input.read(cx).is_composing());
+
+            // 1st Escape inside non-composing git-compare-base must NOT leave Details:
+            // it exits the text input back to Details while preserving the draft.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                app.read(cx).git.location.tab,
+                Tab::Details,
+                "1st Escape in git-compare-base must keep Tab::Details"
+            );
+            assert_ne!(
+                window.find("git-compare-base").focused(),
+                Some(true),
+                "1st Escape in git-compare-base should blur the input"
+            );
+            assert!(
+                app.read(cx).inspector.details_focus().is_focused(window),
+                "1st Escape in git-compare-base should return focus to Details"
+            );
+            assert_eq!(cmp_input.read(cx).value(), "d5b");
+
+            // 2nd Escape (now outside Input, focused on Details) transitions Details -> History.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                app.read(cx).git.location.tab,
+                Tab::History,
+                "2nd Escape after leaving git-compare-base must switch Details -> History"
+            );
+            assert!(
+                app.read(cx).inspector.history_focus().is_focused(window),
+                "2nd Escape should focus History"
+            );
+
+            // Re-enter Details and test IME composition priority inside git-compare-base.
+            app.update(cx, |app, cx| app.git_tab(Tab::Details, window, cx));
+            window.render_frame(cx);
+            window.click("git-compare-base", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("git-compare-base").focused(), Some(true));
+
+            let cmp_input = focused_input(window, cx).expect("compare input should be focused");
+            cmp_input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "あ", None, window, cx);
+            });
+            window.render_frame(cx);
+            assert!(
+                cmp_input.read(cx).is_composing(),
+                "compare input must be composing before 1st Escape"
+            );
+
+            // 1st Escape during IME composition cancels/unmarks composition only:
+            // compare input keeps focus and Details stays open.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(
+                !cmp_input.read(cx).is_composing(),
+                "1st Escape should end IME composition in git-compare-base"
+            );
+            assert_eq!(
+                app.read(cx).git.location.tab,
+                Tab::Details,
+                "1st Escape during IME composition must keep Tab::Details"
+            );
+            assert_eq!(
+                window.find("git-compare-base").focused(),
+                Some(true),
+                "1st Escape during IME composition must keep focus in git-compare-base"
+            );
+
+            // 2nd Escape (composition finished) exits git-compare-base back to Details.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                app.read(cx).git.location.tab,
+                Tab::Details,
+                "2nd Escape after IME unmark should exit compare input while staying on Details"
+            );
+            assert!(
+                app.read(cx).inspector.details_focus().is_focused(window),
+                "2nd Escape should return focus to Details"
+            );
+
+            // 3rd Escape (outside Input) transitions Details -> History.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                app.read(cx).git.location.tab,
+                Tab::History,
+                "3rd Escape should transition Details -> History"
+            );
+            assert!(app.read(cx).inspector.history_focus().is_focused(window));
+        })
+        .expect("verify compare input Escape and IME priority");
+    }
+
+    #[gpui_kit::test]
+    fn escape_during_search_ime_composition_preserves_search_and_second_escape_dismisses(
+        cx: &mut TestAppContext,
+    ) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use gpui_kit::component::input::InputState;
+        use gpui_kit::{EntityInputHandler as _, Focusable as _, WeakEntity};
+
+        let tracked_inputs: Rc<RefCell<Vec<WeakEntity<InputState>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let tracked_for_obs = Rc::clone(&tracked_inputs);
+
+        let opening = cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+            let sub = cx.observe_new::<InputState>(move |_, _, cx| {
+                let mut list = tracked_for_obs.borrow_mut();
+                list.retain(|weak| weak.upgrade().is_some());
+                list.push(cx.entity().downgrade());
+            });
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1360.0), px(860.0)),
+                ))),
+                ..Default::default()
+            };
+            let task = gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut app = FleetApp::new(fixture::fleet(), window, cx);
+                    app.real_time = false;
+                    app
+                })
+            });
+            (sub, task)
+        });
+        let (_sub, open_task) = opening;
+        let (window, app) = cx
+            .foreground_executor()
+            .block_test(open_task)
+            .expect("open window");
+
+        let focused_input = |window: &Window, cx: &App| {
+            tracked_inputs
+                .borrow()
+                .iter()
+                .filter_map(WeakEntity::upgrade)
+                .find(|entity| entity.read(cx).focus_handle(cx).is_focused(window))
+        };
+
+        cx.update_window(window, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.open_example(window, cx);
+                app.select_git(
+                    "commit:9bf75d543485f1778362fedf27faf245146da531",
+                    true,
+                    window,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert_eq!(app.read(cx).git.location.tab, Tab::Details);
+            assert!(app.read(cx).inspector.details_focus().is_focused(window));
+
+            // 1. Transient Universal Search overlay + IME composition.
+            window.press("cmd-k", cx);
+            window.render_frame(cx);
+            assert!(app.read(cx).palette.visible());
+            assert_eq!(window.find("search-input").focused(), Some(true));
+
+            let search_input = focused_input(window, cx).expect("search input should be focused");
+            search_input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "あ", None, window, cx);
+            });
+            window.render_frame(cx);
+            assert!(search_input.read(cx).is_composing());
+
+            // 1st Escape ends IME composition ONLY; Search stays visible and focused.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(
+                !search_input.read(cx).is_composing(),
+                "1st Escape must end IME composition in search-input"
+            );
+            assert!(
+                app.read(cx).palette.visible(),
+                "1st Escape during IME composition must NOT dismiss transient Search"
+            );
+            assert!(
+                app.read(cx).palette.focused(window, cx),
+                "1st Escape during IME composition must keep Search focused"
+            );
+            assert_eq!(window.find("search-input").focused(), Some(true));
+            assert_eq!(app.read(cx).git.location.tab, Tab::Details);
+
+            // 2nd Escape dismisses transient Search and restores focus to initiating Details.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(
+                !app.read(cx).palette.visible(),
+                "2nd Escape must dismiss transient Search"
+            );
+            assert_eq!(app.read(cx).git.location.tab, Tab::Details);
+            assert!(
+                app.read(cx).inspector.details_focus().is_focused(window),
+                "2nd Escape must restore focus to initiating Details control"
+            );
+
+            // 3rd Escape (now in Details) switches Details -> History.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert_eq!(app.read(cx).git.location.tab, Tab::History);
+            assert!(app.read(cx).inspector.history_focus().is_focused(window));
+
+            // 2. Wide docked Search + IME composition.
+            app.update(cx, |app, cx| app.git_tab(Tab::Details, window, cx));
+            window.render_frame(cx);
+            window.press("cmd-k", cx);
+            window.render_frame(cx);
+            window.click("search-pin", cx);
+            window.render_frame(cx);
+            window.click("search-input", cx);
+            window.render_frame(cx);
+            assert!(app.read(cx).palette.visible());
+            assert!(app.read(cx).palette.pinned());
+            assert_eq!(window.find("search-input").focused(), Some(true));
+
+            let docked_input =
+                focused_input(window, cx).expect("docked search input should be focused");
+            docked_input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "漢", None, window, cx);
+            });
+            window.render_frame(cx);
+            assert!(docked_input.read(cx).is_composing());
+
+            // 1st Escape ends IME composition only; docked search-input keeps focus.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(!docked_input.read(cx).is_composing());
+            assert!(app.read(cx).palette.visible());
+            assert!(
+                app.read(cx).palette.focused(window, cx),
+                "1st Escape during IME in docked Search must keep input focus"
+            );
+
+            // 2nd Escape unfocuses docked Search back to Details while keeping dock visible.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(app.read(cx).palette.visible());
+            assert!(!app.read(cx).palette.focused(window, cx));
+            assert_eq!(app.read(cx).git.location.tab, Tab::Details);
+            assert!(app.read(cx).inspector.details_focus().is_focused(window));
+
+            // 3rd Escape switches Details -> History.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert_eq!(app.read(cx).git.location.tab, Tab::History);
+        })
+        .expect("verify search IME Escape cascade");
     }
 }
