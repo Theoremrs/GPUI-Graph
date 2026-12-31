@@ -1,10 +1,24 @@
 # GPUI Graph
 
-Build native graphs in Rust. [gpui-graph](crates/gpui-graph) stores typed objects, relationships and placements. [gpui-graph-canvas](crates/gpui-graph-canvas) measures ports, routes wires and handles selection, dragging, zoom, menus and keyboard focus the way [React Flow](https://reactflow.dev) does. Start with [two nodes and a wire](crates/gpui-graph-canvas/examples/two_nodes.rs) or see how Fleet supplies its own cards and behavior.
+Explore repository history in **Git** and running work in **Compute**. Both use the same native Rust canvas. [gpui-graph](crates/gpui-graph) stores typed objects, relationships and placements. [gpui-graph-canvas](crates/gpui-graph-canvas) measures ports, routes wires and handles selection, dragging, zoom, menus and keyboard focus. [gpui-graph-history](crates/gpui-graph-history) provides read-only history, evidence and search without a GPUI dependency.
 
-Gpui Graph
+## Git
 
-Machine management
+Open the current repository with `cargo run --locked -- --git .` or pass a path to another working tree. Use `cargo run --locked -- --zed-example` for the offline demo. Direct local launches keep example machine results out of search until you open Compute. The executable retains its original name, `fleet`, and reads existing settings.
+
+1. Open **Zed example**, switch to **Compute**, press **⌘K**, type `9bf75d5` and press **Return**. The one-parent result and three proposal changes have separate identities.
+2. Follow the linked review on [#63322](https://github.com/zed-industries/zed/pull/63322#pullrequestreview-6020488479) to [the proposal change](https://github.com/zed-industries/zed/commit/13fc52572759aafc5a72c85d5e2a9a10371d26e8) and [the landed code](https://github.com/zed-industries/zed/blob/9bf75d543485f1778362fedf27faf245146da531/crates/git_ui/src/git_graph.rs#L2412-L2423). The excerpt concerns the proposal tip. Its association with the landed lines is a curated reading.
+3. Search `#61299` to compare the alternatives. [#61666](https://github.com/zed-industries/zed/pull/61666#issuecomment-5342886901) closed after inactivity. [#67263](https://github.com/zed-industries/zed/pull/67263#issuecomment-7098936506) closed because the earlier fix was ready.
+4. Return to `9bf75d5`, collapse the files and use **Replay new HEAD**. Look for the same selection and disclosures. Search `Mac mini` and use **⌘[** to return.
+
+The [offline fixture](crates/gpui-graph-history/fixtures/zed.json) contains four separate windows from [Zed](https://github.com/zed-industries/zed), with public metadata, selected path summaries, one review excerpt and curated links. It omits patch bodies and private thread contents. Replay and reset affect only this in-memory example. See the [verification record](docs/git-verification.md) for test coverage, conditions and remaining limits.
+
+[Watch the Git walkthrough](docs/Git-Walkthrough.mp4) · [Explore a decision](docs/git-decisions.png) · [Compare renderer measurements](docs/git-bench/README.md)
+
+![A selected commit in the Zed example, with its proposal lane and the linked review in Details](docs/git-selection.png)
+
+## Compute
+
 Follow a run from its machine to its conversation. Switch to History to see where two checkouts meet, which revision was reported and where the evidence stops. Preview the next job against every machine. The [recorder](src/film.rs), [regression tests](tests/fleet.rs) and window verifier replay the same [pointer and keyboard journey](src/story.rs).
 
 [Watch the 23-second walkthrough](docs/Fleet-Walkthrough.mp4) · [View the placement still](docs/placement.png) · [Connect your machines](docs/live-data.md)
@@ -68,7 +82,7 @@ Dragging a card to the edge moves the canvas along. Settings decides whether scr
 - **Live.** [Opt in](docs/live-data.md) to a JSON file or specified machine probes. Fleet keeps the positions of surviving cards and updates assignments by ID. The job used for capacity previews is an example. Machine build queues come from the reported status. History is available only in the sample. A [saved Delta status](docs/live-data.md#optional-delta-conversation-links) can link a run to its source conversation without copying messages.
 - **Preview.** The temporary wire compares memory, idle cores and disk. A measured shortage rules out a machine. Stale, missing or estimated readings cannot establish a fit. The [ranking](src/telemetry.rs) favors the largest remaining fraction of memory. Fleet never dispatches jobs.
 
-## Use the canvas outside Fleet
+## Embed the canvas
 
 The [two-node host](crates/gpui-graph-canvas/examples/two_nodes.rs) uses the public graph and canvas APIs, built-in cards and an in-memory graph. Drag a card to see its wire follow. Hosts can add a [menu](crates/gpui-graph-canvas/src/host.rs) to a node or to the canvas, animate a move and choose the corners of a wire. A host that builds on one backend should set `default-features = false`, or Cargo builds both. Add `-- --verify` to render, check both cards and their connection, and exit.
 
@@ -77,21 +91,25 @@ cargo run --locked -p gpui-graph-canvas --example two_nodes
 cargo run --locked -p gpui-graph-canvas --no-default-features --features upstream --example two_nodes -- --verify
 ```
 
-GPUI Kit 1.1.0 selects GPUI Fast 0.1.24 by default here. To exercise [upstream GPUI](https://zed.dev/blog/gpui-own-repository) 0.3.0 instead, disable the default features and select `upstream`. Keep the same backend for the host and canvas. The model crate has no GPUI dependency.
+GPUI Kit 1.1.0 selects GPUI Fast 0.1.24 by default here. To exercise [upstream GPUI](https://zed.dev/blog/gpui-own-repository) 0.3.0 instead, disable the default features and select `upstream`. Here `upstream` includes the [small-quad backport from GPUI #1280](docs/git-renderer.md). Keep the same backend for the host and canvas. The model crate has no GPUI dependency.
 
 ### Updating an existing host
 
 The model crate is now `gpui-graph`. Update the dependency path to `crates/gpui-graph` and import `GraphOwner`, `GraphError` and `CanvasMode` from `gpui_graph`. The serialized canvas mode and existing graph data keep their previous format.
 
-In `CanvasChrome`, replace `header_drag: true` with `drag_by: DragBy::Header` and `false` with `DragBy::Grip`. Choose `DragBy::Node` for Fleet’s behavior. Use `..Default::default()` to inherit device-specific scrolling. Create captions with `CanvasCaption::new` or `CanvasCaption::centred`.
+In `CanvasChrome`, replace `header_drag: true` with `drag_by: DragBy::Header` and `false` with `DragBy::Grip`. Choose `DragBy::Node` for Compute’s behavior. Use `..Default::default()` to inherit device-specific scrolling. Create captions with `CanvasCaption::new` or `CanvasCaption::centred`.
 
 ## Verify and record
 
 ```sh
 cargo test --workspace --locked
+cargo run --locked -- --verify-git
+cargo run --locked -- --verify-git --compact
 cargo run --locked -- --verify
 cargo run --locked -- --verify --compact
 cargo test --workspace --locked --no-default-features --features upstream
+cargo run --locked --no-default-features --features upstream -- --verify-git
+cargo run --locked --no-default-features --features upstream -- --verify-git --compact
 cargo run --locked --no-default-features --features upstream -- --verify
 cargo run --locked --no-default-features --features upstream -- --verify --compact
 ```
@@ -103,6 +121,8 @@ The app uses IBM Plex Sans when available. Install that font for captures and FF
 ```sh
 cargo run --locked -- --stills captures
 cargo run --locked -- --record captures/fleet.mp4
+cargo run --locked -- --stills-git captures/git-compact --compact --theme dark
+cargo run --locked -- --record-git captures/git --theme light
 ```
 
 If a build launcher selects an older compiler, run the pinned tools directly from the checkout.
