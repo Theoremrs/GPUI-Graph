@@ -20,7 +20,9 @@ use gpui_kit::{
 use super::provenance::{
     evidence_kind_label, format_event_time, format_timestamp, short_oid, status_label,
 };
-use super::state::{minimal_reveal_scroll_y_uniform, reading_row_index_uniform};
+use super::state::{
+    minimal_reveal_scroll_y_uniform, reading_row_index_uniform, resolve_history_restore_scroll_y,
+};
 use crate::app::FleetApp;
 
 const ROW_HEIGHT_REMS: f32 = 3.25;
@@ -38,12 +40,43 @@ impl FleetApp {
         let rem_px = f32::from(window.rem_size());
         let row_h_px = (ROW_HEIGHT_REMS * rem_px).max(40.0);
 
-        // Apply any pending programmatic reveal or restore before painting the list.
-        if let Some(target_y) = self.inspector.state.pending_history_scroll_y.take() {
-            self.inspector.state.scrub.begin_programmatic(target_y);
-            self.inspector
-                .history_scroll
-                .set_offset(gpui_kit::point(px(0.0), px(-target_y.max(0.0))));
+        // Keep an O(1) Arc snapshot of the currently rendered rows and row height for key-based anchor().
+        self.inspector.last_history_rows = rows.clone();
+        self.inspector.last_history_rows_source = loc.source.clone();
+        self.inspector.last_history_row_h = row_h_px;
+
+        // Apply any pending key-based History restore or deliberate reveal before painting the list.
+        if let Some(restore_anchor) = self.inspector.state.pending_history_restore.take() {
+            let viewport_h = f32::from(self.inspector.history_scroll.bounds().size.height);
+            if viewport_h <= 1.0 && restore_anchor.history_top_key.is_none() {
+                let target_key = restore_anchor
+                    .history_key
+                    .as_deref()
+                    .filter(|k| !k.is_empty())
+                    .unwrap_or(loc.key.as_str());
+                if let Some(ix) = rows.iter().position(|r| r == target_key) {
+                    let target_y = (ix as f32 * row_h_px).max(0.0);
+                    self.inspector.state.scrub.begin_programmatic(target_y);
+                    if ix + 1 == rows.len() {
+                        self.inspector.history_scroll.scroll_to_bottom();
+                    } else {
+                        self.inspector
+                            .history_scroll
+                            .scroll_to_item(ix, gpui_kit::ScrollStrategy::Center);
+                    }
+                }
+            } else if let Some(target_y) = resolve_history_restore_scroll_y(
+                &rows,
+                &restore_anchor,
+                &loc.key,
+                row_h_px,
+                viewport_h,
+            ) {
+                self.inspector.state.scrub.begin_programmatic(target_y);
+                self.inspector
+                    .history_scroll
+                    .set_offset(gpui_kit::point(px(0.0), px(-target_y)));
+            }
         } else if let Some(reveal_key) = self.inspector.state.pending_history_reveal_key.take()
             && let Some(ix) = rows.iter().position(|r| r == &reveal_key)
         {
@@ -61,9 +94,13 @@ impl FleetApp {
             } else {
                 let target_y = (ix as f32 * row_h_px).max(0.0);
                 self.inspector.state.scrub.begin_programmatic(target_y);
-                self.inspector
-                    .history_scroll
-                    .scroll_to_item(ix, gpui_kit::ScrollStrategy::Center);
+                if ix + 1 == rows.len() {
+                    self.inspector.history_scroll.scroll_to_bottom();
+                } else {
+                    self.inspector
+                        .history_scroll
+                        .scroll_to_item(ix, gpui_kit::ScrollStrategy::Center);
+                }
             }
         }
 
@@ -533,6 +570,9 @@ impl FleetApp {
             .scrub
             .should_scrub(scroll_y, candidate_key, &committed_key)
         {
+            // Genuine user scroll cancels any stale pending programmatic restore/reveal.
+            self.inspector.state.pending_history_restore = None;
+            self.inspector.state.pending_history_reveal_key = None;
             let key = candidate_key.clone();
             self.select_git(&key, false, window, cx);
         }

@@ -110,6 +110,7 @@ fn assert_19_file_replay_preserves_scroll_and_disclosures(
             app.replay_example(window, cx);
         });
         window.render_frame(cx);
+        window.simulate_next_frame(cx);
         window.render_frame(cx);
 
         let after = app.read(cx).inspector.anchor();
@@ -435,6 +436,369 @@ fn real_local_git_repository_renders_inline_diff_and_truncation(cx: &mut TestApp
         window.click("git-file-blob.bin", cx);
         window.render_frame(cx);
         assert!(window.try_find("git-file-diff-blob.bin").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn r1_details_replay_and_back_preserve_scroll_above_first_file(cx: &mut TestAppContext) {
+    let (handle, app) = open_test_app(cx, 1360.0, 860.0);
+
+    cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_example(window, cx);
+            // Overflowing 19-file commit where changed files are visible lower in viewport at y=0.
+            assert!(app.jump("zed-example:selection", COMMIT_19_FILES, None, window, cx));
+        });
+        window.render_frame(cx);
+        window.render_frame(cx);
+
+        assert!(app.read(cx).git.location.files_open);
+        assert!(
+            app.read(cx).inspector.anchor().details_scroll_y() < 1.0,
+            "initial Details scroll should be at top"
+        );
+
+        // Replay new HEAD must NOT jump Details down to the first changed file or top padding.
+        app.update(cx, |app, cx| {
+            app.replay_example(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(
+            window.simulate_next_frame(cx) >= 1,
+            "expected Details restore on_next_frame callback to run"
+        );
+        window.render_frame(cx);
+        let after_replay_y = app.read(cx).inspector.anchor().details_scroll_y();
+        assert!(
+            after_replay_y < 1.0,
+            "R1 regression: replay jumped Details down to {after_replay_y:.1}px instead of staying at 0px"
+        );
+
+        // Jump to landed commit at top, navigate to review and Back: must stay at 0px.
+        app.update(cx, |app, cx| {
+            assert!(app.jump("zed-example:selection", COMMIT_LANDED, None, window, cx));
+        });
+        window.render_frame(cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        window.click("git-review", cx);
+        window.render_frame(cx);
+        app.update(cx, |app, cx| {
+            assert!(app.navigate_back(window, cx));
+        });
+        window.render_frame(cx);
+        assert!(
+            window.simulate_next_frame(cx) >= 1,
+            "expected Back Details restore on_next_frame callback to run"
+        );
+        window.render_frame(cx);
+        let after_back_y = app.read(cx).inspector.anchor().details_scroll_y();
+        assert!(
+            after_back_y < 1.0,
+            "R1 regression: Back jumped Details down to {after_back_y:.1}px instead of staying at 0px"
+        );
+
+        // Test a nonzero scroll offset STILL ABOVE the first changed file on 19-file d3bba51.
+        app.update(cx, |app, cx| {
+            assert!(app.jump("zed-example:selection", COMMIT_19_FILES, None, window, cx));
+        });
+        window.render_frame(cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+
+        window.scroll(
+            "git-details-scroll",
+            ScrollDelta::Pixels(point(px(0.0), px(-64.0))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+
+        let mid_before = app.read(cx).inspector.anchor().details_scroll_y();
+        assert!(
+            (mid_before - 64.0).abs() <= 4.0,
+            "expected ~64px scroll above files, got {mid_before:.1}px"
+        );
+
+        app.update(cx, |app, cx| {
+            app.reset_example(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(
+            window.simulate_next_frame(cx) >= 1,
+            "expected reset Details restore on_next_frame callback to run"
+        );
+        window.render_frame(cx);
+
+        let mid_after = app.read(cx).inspector.anchor().details_scroll_y();
+        assert!(
+            (mid_after - mid_before).abs() <= 4.0,
+            "R1 regression: reset jumped Details from {mid_before:.1}px to {mid_after:.1}px"
+        );
+
+        // Stale pending restore must be cancelled by a newer manual scroll (no snap-back).
+        let stale_anchor = super::state::Anchor {
+            details_key: Some(COMMIT_19_FILES.to_owned()),
+            details_section: Some("commit-header".to_owned()),
+            details_scroll_y: 0.0,
+            ..super::state::Anchor::default()
+        };
+        app.update(cx, |app, _| {
+            app.inspector.restore(&stale_anchor);
+        });
+        window.render_frame(cx); // schedules on_next_frame for stale_anchor
+        window.scroll(
+            "git-details-scroll",
+            ScrollDelta::Pixels(point(px(0.0), px(-180.0))),
+            cx,
+        );
+        assert!(
+            window.simulate_next_frame(cx) >= 1,
+            "stale on_next_frame callback should execute and bail on gen mismatch"
+        );
+        window.render_frame(cx);
+        let after_manual_y = app.read(cx).inspector.anchor().details_scroll_y();
+        assert!(
+            after_manual_y >= 150.0,
+            "R1 stale pending scroll snapped Details back to {after_manual_y:.1}px after manual scroll"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn r2_history_restore_tracks_key_and_partial_offset_across_prepends(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("temp 290-commit git repo");
+    let run_git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(dir.path())
+            .env("GIT_AUTHOR_NAME", "Tester")
+            .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+            .env("GIT_COMMITTER_NAME", "Tester")
+            .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    };
+
+    run_git(&["init", "-b", "main"]);
+    // Build 290 commits via git fast-import in milliseconds (>250 initial neighborhood).
+    let mut stream = String::new();
+    for i in 1..=290usize {
+        let ts = 1_700_000_000 + i * 60;
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{i}\ncommitter Tester <tester@example.com> {ts} +0000\ndata {}\nCommit {i:03}\n",
+            format!("Commit {i:03}").len()
+        ));
+        if i > 1 {
+            stream.push_str(&format!("from :{}\n", i - 1));
+        }
+        let body = format!("v{i}\n");
+        stream.push_str(&format!(
+            "M 100644 inline file.txt\ndata {}\n{body}\n",
+            body.len()
+        ));
+    }
+    let mut child = Command::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(dir.path())
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn git fast-import");
+    use std::io::Write as _;
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    let (handle, app) = open_test_app(cx, 1360.0, 860.0);
+    let repo_path = dir.path().to_path_buf();
+
+    cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_repository(repo_path, window, cx);
+        });
+    })
+    .unwrap();
+    // Initial 250-commit neighborhood finishes on background thread.
+    cx.run_until_parked();
+
+    // Render initial 250-commit History tab and scroll to a partial leading row near the tip
+    // BEFORE the background full load prepends the 40 older commits.
+    let (row_h, captured_top_key, captured_top_off, old_scroll_y) = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let rows_initial = app.read(cx).graph.rows();
+            assert_eq!(rows_initial.len(), 250, "expected initial 250-commit window");
+            let row_h = (3.25 * f32::from(window.rem_size())).max(40.0);
+
+            // Scroll up from bottom so a partial row sits at the top of the viewport.
+            window.scroll(
+                "git-history-scroll",
+                ScrollDelta::Pixels(point(px(0.0), px(317.0))),
+                cx,
+            );
+            window.render_frame(cx);
+
+            let anchor_before = app.read(cx).inspector.anchor();
+            let top_key = anchor_before
+                .history_top_key
+                .clone()
+                .expect("captured topmost History row key");
+            let top_off = anchor_before.history_top_offset_px;
+            let old_y = anchor_before.history_scroll_y();
+            assert!(
+                top_off > 1.0 && top_off < row_h - 1.0,
+                "expected partial leading row offset in (1, {row_h}), got {top_off:.2}px at y={old_y:.2}px"
+            );
+            (row_h, top_key, top_off, old_y)
+        })
+        .unwrap();
+
+    // Now trigger the scheduled next-frame background full-load and let it prepend 40 older commits (250 -> 290).
+    cx.update_window(handle, |_, window, cx| {
+        window.simulate_next_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+
+        let rows_full = app.read(cx).graph.rows();
+        let snap_commits = app
+            .read(cx)
+            .git
+            .source()
+            .map(|s| s.commits.len())
+            .unwrap_or(0);
+        let has_more = app
+            .read(cx)
+            .git
+            .has_more_commits(&app.read(cx).git.location.source);
+        assert_eq!(
+            rows_full.len(),
+            290,
+            "expected full 290 commits loaded after background prepend (snap_commits={snap_commits}, has_more={has_more})"
+        );
+
+        let new_ix = rows_full
+            .iter()
+            .position(|k| k == &captured_top_key)
+            .expect("captured top key must remain in full rows");
+        let expected_y = new_ix as f32 * row_h + captured_top_off;
+        assert!(
+            (expected_y - old_scroll_y - 40.0 * row_h).abs() <= 2.0,
+            "expected key index to shift by 40 prepended commits"
+        );
+
+        let after_anchor = app.read(cx).inspector.anchor();
+        let actual_y = after_anchor.history_scroll_y();
+        assert!(
+            (actual_y - expected_y).abs() <= 2.0,
+            "R2 regression: real 250->290 prepend left History at {actual_y:.1}px instead of {expected_y:.1}px (old_y={old_scroll_y:.1}px)"
+        );
+        assert_eq!(
+            after_anchor.history_top_key.as_deref(),
+            Some(captured_top_key.as_str()),
+            "R2 regression: topmost visible History row key changed after prepend"
+        );
+        assert!(
+            (after_anchor.history_top_offset_px - captured_top_off).abs() <= 2.0,
+            "R2 regression: partial leading-row offset drifted from {captured_top_off:.1}px to {:.1}px",
+            after_anchor.history_top_offset_px
+        );
+
+        // Stale pending History restore must be cancelled when reveal() targets another commit.
+        let oldest_key = rows_full[0].clone();
+        let stale_anchor = super::state::Anchor {
+            history_key: Some(rows_full[289].clone()),
+            history_top_key: Some(rows_full[270].clone()),
+            history_top_offset_px: 12.0,
+            history_scroll_y: 270.0 * row_h + 12.0,
+            ..super::state::Anchor::default()
+        };
+        app.update(cx, |app, _| {
+            app.inspector.restore(&stale_anchor);
+            app.inspector.reveal(&rows_full, &oldest_key);
+        });
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let after_reveal_y = app.read(cx).inspector.anchor().history_scroll_y();
+        assert!(
+            after_reveal_y < row_h,
+            "R2 regression: stale pending History restore overrode reveal(row 0), landed at {after_reveal_y:.1}px"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn r3_revoke_source_purges_inspector_history_cache_and_copied_oid(cx: &mut TestAppContext) {
+    let (handle, app) = open_test_app(cx, 1360.0, 860.0);
+
+    cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_example(window, cx);
+            assert!(app.jump("zed-example:selection", COMMIT_LANDED, None, window, cx));
+        });
+        window.render_frame(cx);
+
+        // Populate History cache + Details cache + copied OID for `zed-example:selection`.
+        window.click("git-copy-oid", cx);
+        window.click("git-history", cx);
+        window.render_frame(cx);
+
+        app.read_with(cx, |app, _| {
+            assert_eq!(
+                app.inspector.cached_source_id(),
+                "zed-example:selection",
+                "history_cache should be populated before revoke"
+            );
+            assert!(
+                !app.inspector.cached_mainline_is_empty(),
+                "history_cache mainline should be populated before revoke"
+            );
+            assert!(app.inspector.cached_history_rows_len() > 0);
+            assert!(app.inspector.last_copied().is_some());
+        });
+
+        // Revoke the active source: ALL inspector caches for that source must be purged.
+        app.update(cx, |app, cx| {
+            app.git_revoke_source("zed-example:selection", window, cx);
+        });
+        window.render_frame(cx);
+
+        app.read_with(cx, |app, _| {
+            assert_ne!(
+                app.inspector.cached_source_id(),
+                "zed-example:selection",
+                "R3 regression: revoked source_id still retained in history_cache"
+            );
+            assert!(
+                app.inspector.cached_mainline_is_empty()
+                    || app.inspector.cached_source_id() != "zed-example:selection",
+                "R3 regression: revoked mainline OIDs still retained in history_cache"
+            );
+            assert_eq!(
+                app.inspector.cached_history_rows_len(),
+                0,
+                "R3 regression: revoked source row keys still retained in last_history_rows"
+            );
+            assert_eq!(
+                app.inspector.last_copied(),
+                None,
+                "R3 regression: copied OID from revoked source still retained"
+            );
+        });
     })
     .unwrap();
 }

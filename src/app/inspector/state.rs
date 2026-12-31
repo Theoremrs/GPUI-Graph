@@ -11,6 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct Anchor {
     /// Stable key of the History row at the reading position.
     pub(crate) history_key: Option<String>,
+    /// Stable key of the topmost visible History row in the viewport.
+    pub(crate) history_top_key: Option<String>,
+    /// Local pixel offset scrolled into `history_top_key` (preserves partial leading rows).
+    pub(crate) history_top_offset_px: f32,
     /// Positive scroll magnitude (logical px from top) in History.
     pub(crate) history_scroll_y: f32,
     /// Stable source ID of the record shown in Details when captured.
@@ -21,7 +25,9 @@ pub(crate) struct Anchor {
     pub(crate) details_section: Option<String>,
     /// Leading visible changed file path in Details (for §11 19-file replay invariant).
     pub(crate) leading_path: Option<String>,
-    /// Local vertical offset (logical px) within the anchored section or leading file path.
+    /// Local vertical offset (logical px) within `details_section` (the block at viewport top).
+    pub(crate) details_section_offset_px: f32,
+    /// Local vertical offset (logical px) within the anchored leading file path.
     pub(crate) details_local_offset_px: f32,
     /// Positive scroll magnitude (logical px from top) in Details.
     pub(crate) details_scroll_y: f32,
@@ -73,7 +79,7 @@ pub(crate) struct MeasuredBlock {
     pub(crate) height: f32,
 }
 
-/// Finds the leading visible block at `scroll_y` and the local offset inside it.
+/// Finds the leading visible block at `scroll_y` and the signed local offset inside it.
 pub(crate) fn leading_block(
     blocks: &[MeasuredBlock],
     scroll_y: f32,
@@ -83,7 +89,7 @@ pub(crate) fn leading_block(
         .iter()
         .find(|b| b.content_top + b.height > scroll_y + 0.5)
         .or_else(|| blocks.last())?;
-    let local = (scroll_y - block.content_top).max(0.0);
+    let local = scroll_y - block.content_top;
     Some((block, local))
 }
 
@@ -103,23 +109,109 @@ pub(crate) fn leading_file_block(
 }
 
 /// Resolves the target vertical scroll magnitude (logical px) for `anchor` against measured blocks.
+///
+/// Always prioritizes the actual block straddling the viewport top (`details_hunk`, then
+/// `details_section`) so being scrolled above the changed-files list never jumps down to the
+/// first file (§4, §11).
 pub(crate) fn resolve_restore_scroll_y(blocks: &[MeasuredBlock], anchor: &Anchor) -> f32 {
     if let Some(hunk) = anchor.details_hunk.as_deref()
         && let Some(block) = blocks.iter().find(|b| b.hunk_id.as_deref() == Some(hunk))
     {
         return (block.content_top + anchor.details_hunk_offset_px.max(0.0)).max(0.0);
     }
-    if let Some(path) = anchor.leading_path.as_deref()
-        && let Some(block) = blocks.iter().find(|b| b.path.as_deref() == Some(path))
-    {
-        return (block.content_top + anchor.details_local_offset_px.max(0.0)).max(0.0);
+    if anchor.details_scroll_y <= 0.5 {
+        return 0.0;
     }
     if let Some(section) = anchor.details_section.as_deref()
         && let Some(block) = blocks.iter().find(|b| b.section_id == section)
     {
+        let local = if block.path.is_some()
+            && block.path == anchor.leading_path
+            && anchor.details_section_offset_px == 0.0
+            && anchor.details_local_offset_px > 0.0
+        {
+            anchor.details_local_offset_px
+        } else {
+            anchor.details_section_offset_px
+        };
+        return (block.content_top + local).max(0.0);
+    }
+    let section_is_file_or_unset = anchor
+        .details_section
+        .as_deref()
+        .is_none_or(|s| s.starts_with("file:") || s.starts_with("diff:"));
+    if section_is_file_or_unset
+        && let Some(path) = anchor.leading_path.as_deref()
+        && let Some(block) = blocks.iter().find(|b| b.path.as_deref() == Some(path))
+    {
         return (block.content_top + anchor.details_local_offset_px.max(0.0)).max(0.0);
     }
     anchor.details_scroll_y.max(0.0)
+}
+
+/// Captures the topmost visible History row key and its partial leading-row offset in logical px.
+pub(crate) fn history_top_anchor(
+    rows: &[String],
+    scroll_y: f32,
+    row_h: f32,
+) -> Option<(String, f32)> {
+    if rows.is_empty() {
+        return None;
+    }
+    let row_h = row_h.max(1.0);
+    let scroll_y = scroll_y.max(0.0);
+    let top_ix = ((scroll_y / row_h).floor() as usize).min(rows.len() - 1);
+    let offset_px = (scroll_y - top_ix as f32 * row_h).clamp(0.0, row_h);
+    Some((rows[top_ix].clone(), offset_px))
+}
+
+/// Resolves a History scroll anchor against the current `rows` by stable object key,
+/// preserving partial leading-row offsets across prepends (e.g. 41k background full load)
+/// and row-cache reorders (§3, §4, §11).
+pub(crate) fn resolve_history_restore_scroll_y(
+    rows: &[String],
+    anchor: &Anchor,
+    selected_key: &str,
+    row_h: f32,
+    viewport_h: f32,
+) -> Option<f32> {
+    if rows.is_empty() {
+        return None;
+    }
+    let row_h = row_h.max(1.0);
+    let max_scroll_y = if viewport_h > 1.0 {
+        (rows.len() as f32 * row_h - viewport_h).max(0.0)
+    } else {
+        f32::MAX
+    };
+
+    if let Some(top_key) = anchor.history_top_key.as_deref()
+        && let Some(ix) = rows.iter().position(|k| k == top_key)
+    {
+        let local = anchor.history_top_offset_px.clamp(0.0, row_h);
+        return Some((ix as f32 * row_h + local).clamp(0.0, max_scroll_y));
+    }
+
+    let fallback_key = anchor
+        .history_key
+        .as_deref()
+        .filter(|k| !k.is_empty())
+        .or((!selected_key.is_empty()).then_some(selected_key));
+
+    if let Some(key) = fallback_key
+        && let Some(ix) = rows.iter().position(|k| k == key)
+    {
+        if viewport_h > 1.0 {
+            if ix + 1 == rows.len() {
+                return Some(max_scroll_y);
+            }
+            let centered = ix as f32 * row_h - (viewport_h - row_h) * 0.5;
+            return Some(centered.clamp(0.0, max_scroll_y));
+        }
+        return Some((ix as f32 * row_h).max(0.0));
+    }
+
+    Some(anchor.history_scroll_y.clamp(0.0, max_scroll_y))
 }
 
 /// Map the top and bottom of the scroll range to the oldest and newest History rows.
@@ -237,6 +329,7 @@ pub(crate) struct RecordViewState {
     pub(crate) show_icon_reason: bool,
     pub(crate) saved_scroll_y: f32,
     pub(crate) saved_section: Option<String>,
+    pub(crate) saved_section_offset_px: f32,
     pub(crate) saved_leading_path: Option<String>,
     pub(crate) saved_local_offset_px: f32,
 }
@@ -250,6 +343,7 @@ impl Default for RecordViewState {
             show_icon_reason: false,
             saved_scroll_y: 0.0,
             saved_section: None,
+            saved_section_offset_px: 0.0,
             saved_leading_path: None,
             saved_local_offset_px: 0.0,
         }
@@ -262,7 +356,7 @@ pub(crate) struct InspectorState {
     pub(crate) records: BTreeMap<(String, String), RecordViewState>,
     pub(crate) scrub: ScrubGuard,
     pub(crate) pending_details_restore: Option<Anchor>,
-    pub(crate) pending_history_scroll_y: Option<f32>,
+    pub(crate) pending_history_restore: Option<Anchor>,
     pub(crate) pending_history_reveal_key: Option<String>,
     pub(crate) active_source: String,
     pub(crate) active_key: String,
@@ -300,11 +394,35 @@ impl InspectorState {
 
     pub(crate) fn purge_source(&mut self, source: &str) {
         self.records.retain(|(src, _), _| src != source);
+        if self
+            .pending_details_restore
+            .as_ref()
+            .and_then(|a| a.details_source.as_deref())
+            == Some(source)
+        {
+            self.pending_details_restore = None;
+        }
+        if self
+            .pending_history_restore
+            .as_ref()
+            .and_then(|a| a.details_source.as_deref())
+            == Some(source)
+        {
+            self.pending_history_restore = None;
+        }
+        if self
+            .last_committed_details_key
+            .as_ref()
+            .is_some_and(|(src, _)| src == source)
+        {
+            self.last_committed_details_key = None;
+        }
         if self.active_source == source {
             self.active_source.clear();
             self.active_key.clear();
+            self.scrub = ScrubGuard::default();
             self.pending_details_restore = None;
-            self.pending_history_scroll_y = None;
+            self.pending_history_restore = None;
             self.pending_history_reveal_key = None;
             self.last_history_reading_key = None;
             self.last_committed_details_key = None;
@@ -386,6 +504,127 @@ mod tests {
         }
         let restored_y = resolve_restore_scroll_y(&shifted, &anchor);
         assert!((restored_y - (scroll_y + 40.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn r1_restore_above_first_file_does_not_jump_to_file() {
+        let mut blocks = sample_19_file_blocks();
+        // Realistic top container padding (8px) above first measured block.
+        for b in &mut blocks {
+            b.content_top += 8.0;
+        }
+        // Scrolled at 0.0 (top padding + header at top, file_00 visible lower in 300px viewport).
+        let (sec, sec_off) = leading_block(&blocks, 0.0).expect("header block");
+        let (file, file_off) = leading_file_block(&blocks, 0.0, 300.0).expect("file in viewport");
+        assert_eq!(sec.section_id, "header");
+        assert!((sec_off - (-8.0)).abs() < 0.01);
+        let anchor = Anchor {
+            details_key: Some("commit:d3bba51".into()),
+            details_section: Some(sec.section_id.clone()),
+            details_section_offset_px: sec_off,
+            leading_path: file.path.clone(),
+            details_local_offset_px: file_off,
+            details_scroll_y: 0.0,
+            ..Anchor::default()
+        };
+        assert!(
+            resolve_restore_scroll_y(&blocks, &anchor) < 0.5,
+            "must stay at header top 0.0, got {}",
+            resolve_restore_scroll_y(&blocks, &anchor)
+        );
+
+        // Scrolled to 4.0 inside top padding (still above block content_top = 8.0).
+        let (sec_pad, sec_pad_off) = leading_block(&blocks, 4.0).expect("header block");
+        let anchor_pad = Anchor {
+            details_key: Some("commit:d3bba51".into()),
+            details_section: Some(sec_pad.section_id.clone()),
+            details_section_offset_px: sec_pad_off,
+            leading_path: file.path.clone(),
+            details_local_offset_px: 0.0,
+            details_scroll_y: 4.0,
+            ..Anchor::default()
+        };
+        let y_pad = resolve_restore_scroll_y(&blocks, &anchor_pad);
+        assert!(
+            (y_pad - 4.0).abs() < 0.5,
+            "must preserve 4.0 top-padding offset without jumping to content_top 8.0, got {y_pad}"
+        );
+
+        // Scrolled to 65.0 inside header (still above first file at 220.0).
+        let (sec2, sec2_off) = leading_block(&blocks, 65.0).expect("header block");
+        let (file2, file2_off) =
+            leading_file_block(&blocks, 65.0, 300.0).expect("file in viewport");
+        let anchor2 = Anchor {
+            details_key: Some("commit:d3bba51".into()),
+            details_section: Some(sec2.section_id.clone()),
+            details_section_offset_px: sec2_off,
+            leading_path: file2.path.clone(),
+            details_local_offset_px: file2_off,
+            details_scroll_y: 65.0,
+            ..Anchor::default()
+        };
+        let y2 = resolve_restore_scroll_y(&blocks, &anchor2);
+        assert!(
+            (y2 - 65.0).abs() < 0.5,
+            "must preserve 65.0 header offset instead of jumping to file, got {y2}"
+        );
+    }
+
+    #[test]
+    fn r2_history_anchor_preserves_partial_leading_row_across_prepends_and_reorders() {
+        let row_h = 52.0;
+        let viewport_h = 400.0;
+        let initial_250: Vec<String> = (1000..1250).map(|i| format!("commit:{i:040x}")).collect();
+
+        // Scrolled to row 238 with 19.5px partial offset into row 238.
+        let scroll_y = 238.0 * row_h + 19.5;
+        let (top_key, top_off) = history_top_anchor(&initial_250, scroll_y, row_h).expect("anchor");
+        assert_eq!(top_key, initial_250[238]);
+        assert!((top_off - 19.5).abs() < 0.01);
+
+        let anchor = Anchor {
+            history_key: Some(initial_250[249].clone()),
+            history_top_key: Some(top_key.clone()),
+            history_top_offset_px: top_off,
+            history_scroll_y: scroll_y,
+            ..Anchor::default()
+        };
+
+        // Prepend 1,000 older commits (simulating background full history load).
+        let mut prepended: Vec<String> = (0..1000).map(|i| format!("commit:{i:040x}")).collect();
+        prepended.extend(initial_250.iter().cloned());
+
+        let restored = resolve_history_restore_scroll_y(
+            &prepended,
+            &anchor,
+            &initial_250[249],
+            row_h,
+            viewport_h,
+        )
+        .expect("restored y");
+        let expected = 1238.0 * row_h + 19.5;
+        assert!(
+            (restored - expected).abs() < 0.01,
+            "prepended History restore should preserve row key + partial offset: expected {expected}, got {restored}"
+        );
+
+        // Reorder rows so top_key moves to index 42.
+        let mut reordered = initial_250.clone();
+        reordered.reverse();
+        let new_ix = reordered.iter().position(|k| k == &top_key).unwrap();
+        let restored_reordered = resolve_history_restore_scroll_y(
+            &reordered,
+            &anchor,
+            &initial_250[249],
+            row_h,
+            viewport_h,
+        )
+        .expect("reordered y");
+        let expected_reordered = new_ix as f32 * row_h + 19.5;
+        assert!(
+            (restored_reordered - expected_reordered).abs() < 0.01,
+            "reordered History restore should follow stable key: expected {expected_reordered}, got {restored_reordered}"
+        );
     }
 
     #[test]

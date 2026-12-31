@@ -62,6 +62,7 @@ impl FleetApp {
                 self.inspector.state.last_committed_details_key = Some(committed_pair);
                 self.inspector.state.active_source = source_id.clone();
                 self.inspector.state.active_key = display_key.clone();
+                self.inspector.bump_details_restore_gen();
                 // Restore saved scroll position if we have a pending anchor for this key, or reset only
                 // when switching to a genuinely different record with no pending restore.
                 if let Some(pending) = self.inspector.state.pending_details_restore.as_ref() {
@@ -70,6 +71,12 @@ impl FleetApp {
                         self.inspector
                             .details_scroll
                             .set_offset(point(px(0.0), px(-y)));
+                    } else {
+                        // Drop stale pending restore targeting a previous commit.
+                        self.inspector.state.pending_details_restore = None;
+                        self.inspector
+                            .details_scroll
+                            .set_offset(point(px(0.0), px(0.0)));
                     }
                 } else if let Some(saved) = self.inspector.state.record(&source_id, &display_key) {
                     let y = saved.saved_scroll_y.max(0.0);
@@ -222,11 +229,20 @@ impl FleetApp {
             },
         }
 
-        // If a restore anchor is pending, refine scroll position once blocks have been measured.
-        if let Some(pending) = self.inspector.state.pending_details_restore.take() {
+        // If a restore anchor for the currently displayed record is pending, refine scroll position
+        // once blocks have been measured — guarded by generation so newer scrolls/navigations win.
+        if !is_preview
+            && let Some(pending) = self.inspector.state.pending_details_restore.take()
+            && pending.details_key.as_deref() == Some(display_key.as_str())
+        {
             let blocks_ref = self.inspector.measured_blocks.clone();
             let handle_ref = self.inspector.details_scroll.clone();
+            let gen_ref = self.inspector.details_restore_gen.clone();
+            let expected_gen = gen_ref.get();
             window.on_next_frame(move |_window, _cx| {
+                if gen_ref.get() != expected_gen {
+                    return;
+                }
                 let measured = blocks_ref.borrow();
                 if !measured.is_empty() {
                     let target_y = resolve_restore_scroll_y(&measured, &pending);
@@ -246,9 +262,12 @@ impl FleetApp {
             .min_h_0()
             .size_full()
             .overflow_hidden()
-            .on_scroll(cx.listener(|_app, _, window, cx| {
-                // Scrolling Details must never advance History or pan the canvas (§4).
+            .on_scroll(cx.listener(|app, _, window, cx| {
+                // Scrolling Details must never advance History or pan the canvas (§4),
+                // and a manual user scroll cancels any pending programmatic restore.
                 cx.stop_propagation();
+                app.inspector.state.pending_details_restore = None;
+                app.inspector.bump_details_restore_gen();
                 cx.defer_in(window, |app, _, _| {
                     app.inspector.capture_current_details_position();
                 });
@@ -377,10 +396,12 @@ impl FleetApp {
                             .tooltip("Copy full commit ID")
                             .on_copied({
                                 let oid_copy = commit.oid.clone();
+                                let src_copy = source_id.clone();
                                 let entity = cx.entity().downgrade();
                                 move |_val, _window, cx| {
                                     let _ = entity.update(cx, |app, cx| {
                                         app.inspector.last_copied = Some(oid_copy.clone());
+                                        app.inspector.last_copied_source = Some(src_copy.clone());
                                         cx.notify();
                                     });
                                 }
@@ -1803,10 +1824,12 @@ impl FleetApp {
                             .tooltip("Copy record ID")
                             .on_copied({
                                 let id_copy = ev.id.clone();
+                                let src_copy = source_id.clone();
                                 let entity = cx.entity().downgrade();
                                 move |_val, _window, cx| {
                                     let _ = entity.update(cx, |app, cx| {
                                         app.inspector.last_copied = Some(id_copy.clone());
+                                        app.inspector.last_copied_source = Some(src_copy.clone());
                                         cx.notify();
                                     });
                                 }
@@ -2460,6 +2483,9 @@ impl super::Inspector {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Base OID or ref…"));
             self.compare_input = Some(input);
         }
+        if !self.state.active_source.is_empty() {
+            self.compare_input_source = Some(self.state.active_source.clone());
+        }
     }
 
     pub(super) fn capture_current_details_position(&mut self) {
@@ -2474,6 +2500,7 @@ impl super::Inspector {
             let rec = self.state.record_mut(&source, &key);
             rec.saved_scroll_y = scroll_y;
             rec.saved_section = leading_sec.map(|(b, _)| b.section_id.clone());
+            rec.saved_section_offset_px = leading_sec.map(|(_, off)| off).unwrap_or(0.0);
             rec.saved_leading_path = leading_file.and_then(|(b, _)| b.path.clone());
             rec.saved_local_offset_px = leading_file
                 .map(|(_, off)| off)

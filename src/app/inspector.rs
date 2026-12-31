@@ -18,6 +18,7 @@ mod tests;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_graph_canvas::CanvasPalette;
 use gpui_graph_history::model::Snapshot;
@@ -58,11 +59,17 @@ pub(crate) struct Inspector {
     history_focus: FocusHandle,
     details_focus: FocusHandle,
     compare_input: Option<Entity<InputState>>,
+    compare_input_source: Option<String>,
     state: state::InspectorState,
     measured_blocks: Rc<RefCell<Vec<state::MeasuredBlock>>>,
     mounted_history_rows: Rc<Cell<usize>>,
     history_cache: HistoryRenderCache,
+    last_history_rows: Arc<Vec<String>>,
+    last_history_rows_source: String,
+    last_history_row_h: f32,
+    details_restore_gen: Rc<Cell<u64>>,
     last_copied: Option<String>,
+    last_copied_source: Option<String>,
 }
 
 impl Inspector {
@@ -74,6 +81,7 @@ impl Inspector {
             history_focus: cx.focus_handle().tab_stop(true),
             details_focus: cx.focus_handle().tab_stop(true),
             compare_input: None,
+            compare_input_source: None,
             state: state::InspectorState::default(),
             measured_blocks: Rc::new(RefCell::new(Vec::new())),
             mounted_history_rows: Rc::new(Cell::new(0)),
@@ -81,7 +89,12 @@ impl Inspector {
                 short_len: 7,
                 ..HistoryRenderCache::default()
             },
+            last_history_rows: Arc::new(Vec::new()),
+            last_history_rows_source: String::new(),
+            last_history_row_h: 52.0,
+            details_restore_gen: Rc::new(Cell::new(0)),
             last_copied: None,
+            last_copied_source: None,
         }
     }
 
@@ -130,6 +143,47 @@ impl Inspector {
         let details_scroll_y = (-f32::from(self.details_scroll.offset().y)).max(0.0);
         let viewport_h = f32::from(self.details_scroll.bounds().size.height).max(200.0);
 
+        let (history_key, history_top_key, history_top_offset_px, history_scroll_y) =
+            if let Some(pending) = self.state.pending_history_restore.as_ref() {
+                (
+                    pending.history_key.clone(),
+                    pending.history_top_key.clone(),
+                    pending.history_top_offset_px,
+                    pending.history_scroll_y,
+                )
+            } else {
+                let (top_key, top_off) = state::history_top_anchor(
+                    &self.last_history_rows,
+                    history_scroll_y,
+                    self.last_history_row_h,
+                )
+                .map(|(k, off)| (Some(k), off))
+                .unwrap_or((None, 0.0));
+
+                let live_history_key = if !self.last_history_rows.is_empty() {
+                    let max_y = f32::from(self.history_scroll.max_offset().y).max(0.0);
+                    let hist_vp_h = f32::from(self.history_scroll.bounds().size.height)
+                        .max(self.last_history_row_h);
+                    state::reading_row_index_uniform(
+                        history_scroll_y,
+                        max_y,
+                        hist_vp_h,
+                        self.last_history_rows.len(),
+                        self.last_history_row_h,
+                    )
+                    .and_then(|ix| self.last_history_rows.get(ix).cloned())
+                } else {
+                    None
+                };
+
+                (
+                    live_history_key.or_else(|| self.state.last_history_reading_key.clone()),
+                    top_key,
+                    top_off,
+                    history_scroll_y,
+                )
+            };
+
         let blocks = self.measured_blocks.borrow();
         let leading_sec = state::leading_block(&blocks, details_scroll_y);
         let leading_file = state::leading_file_block(&blocks, details_scroll_y, viewport_h);
@@ -145,13 +199,19 @@ impl Inspector {
         let rec = self.state.record(active_source, active_key);
 
         Anchor {
-            history_key: self.state.last_history_reading_key.clone(),
+            history_key,
+            history_top_key,
+            history_top_offset_px,
             history_scroll_y,
             details_source: (!active_source.is_empty()).then(|| active_source.to_owned()),
             details_key: (!active_key.is_empty()).then(|| active_key.to_owned()),
             details_section: leading_sec
                 .map(|(b, _)| b.section_id.clone())
                 .or_else(|| rec.and_then(|r| r.saved_section.clone())),
+            details_section_offset_px: leading_sec
+                .map(|(_, off)| off)
+                .or_else(|| rec.map(|r| r.saved_section_offset_px))
+                .unwrap_or(0.0),
             leading_path: leading_file
                 .and_then(|(b, _)| b.path.clone())
                 .or_else(|| rec.and_then(|r| r.saved_leading_path.clone())),
@@ -172,13 +232,21 @@ impl Inspector {
 
     /// Restores History and Details scroll anchors and folder disclosures (e.g. on Back/Forward or replay).
     pub(crate) fn restore(&mut self, anchor: &Anchor) {
-        let hist_y = anchor.history_scroll_y.max(0.0);
-        self.state.scrub.begin_programmatic(hist_y);
-        self.history_scroll.set_offset(point(px(0.0), px(-hist_y)));
-        self.state.pending_history_scroll_y = Some(hist_y);
-        self.state.last_history_reading_key = anchor.history_key.clone();
+        self.state.pending_history_reveal_key = None;
+        self.state.pending_history_restore = Some(anchor.clone());
+        self.state.last_history_reading_key = anchor
+            .history_key
+            .clone()
+            .or_else(|| anchor.history_top_key.clone());
+
+        if anchor.history_top_key.is_none() && anchor.history_key.is_none() {
+            let hist_y = anchor.history_scroll_y.max(0.0);
+            self.state.scrub.begin_programmatic(hist_y);
+            self.history_scroll.set_offset(point(px(0.0), px(-hist_y)));
+        }
 
         let det_y = anchor.details_scroll_y.max(0.0);
+        self.bump_details_restore_gen();
         self.details_scroll.set_offset(point(px(0.0), px(-det_y)));
         self.state.pending_details_restore = Some(anchor.clone());
 
@@ -194,6 +262,7 @@ impl Inspector {
                 rec.collapsed_folders = anchor.collapsed_folders.clone();
                 rec.saved_scroll_y = det_y;
                 rec.saved_section = anchor.details_section.clone();
+                rec.saved_section_offset_px = anchor.details_section_offset_px;
                 rec.saved_leading_path = anchor.leading_path.clone();
                 rec.saved_local_offset_px = anchor.details_local_offset_px;
             }
@@ -203,15 +272,49 @@ impl Inspector {
     /// Positions the virtualized History list on `key` without triggering a scrub selection loop.
     pub(crate) fn reveal(&mut self, rows: &[String], key: &str) {
         if rows.iter().any(|r| r == key) {
+            self.state.pending_history_restore = None;
             self.state.pending_history_reveal_key = Some(key.to_owned());
             self.state.last_history_reading_key = Some(key.to_owned());
         }
     }
 
-    /// Purges cached inspector view state for a revoked source (§4, Test H).
+    /// Purges all cached inspector state, History caches, row lists, and copied IDs for a revoked source (§4, Test H).
     pub(crate) fn purge_source(&mut self, source_id: &str) {
+        let was_active = self.state.active_source == source_id;
         self.state.purge_source(source_id);
         self.measured_blocks.borrow_mut().clear();
+        self.bump_details_restore_gen();
+
+        if self.history_cache.source_id == source_id {
+            self.history_cache = HistoryRenderCache {
+                short_len: 7,
+                ..HistoryRenderCache::default()
+            };
+        }
+        if self.last_history_rows_source == source_id {
+            self.last_history_rows = Arc::new(Vec::new());
+            self.last_history_rows_source.clear();
+            self.mounted_history_rows.set(0);
+        }
+        if self.last_copied_source.as_deref() == Some(source_id) {
+            self.last_copied = None;
+            self.last_copied_source = None;
+        }
+        if was_active || self.compare_input_source.as_deref() == Some(source_id) {
+            self.compare_input = None;
+            self.compare_input_source = None;
+        }
+        if was_active {
+            self.mounted_history_rows.set(0);
+            self.history_scroll.set_offset(point(px(0.0), px(0.0)));
+            self.details_scroll.set_offset(point(px(0.0), px(0.0)));
+        }
+    }
+
+    pub(super) fn bump_details_restore_gen(&self) -> u64 {
+        let next = self.details_restore_gen.get().wrapping_add(1);
+        self.details_restore_gen.set(next);
+        next
     }
 
     pub(crate) fn history_focus(&self) -> &FocusHandle {
@@ -237,6 +340,21 @@ impl Inspector {
     #[cfg(test)]
     pub(crate) fn is_folder_expanded(&self, source: &str, key: &str, folder: &str) -> bool {
         self.state.is_folder_expanded(source, key, folder)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_source_id(&self) -> &str {
+        &self.history_cache.source_id
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_mainline_is_empty(&self) -> bool {
+        self.history_cache.mainline.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_history_rows_len(&self) -> usize {
+        self.last_history_rows.len()
     }
 }
 
