@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "See where coding agents are running and which machines have room for the next job."
+description = "Explore Git history, recorded decisions and running work in a native graph workspace."
 
 [lints]
 workspace = true

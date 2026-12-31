@@ -1,5 +1,5 @@
-//! Fleet shows where coding agents are running, what is straining a machine,
-//! and where the next job would fit. Run `cargo run --locked` for the sample.
+//! GPUI Graph opens local Git history and Compute in a single workspace.
+//! Run `cargo run --locked -- --help` for the available entry points.
 //! See the repository README for live data, verification, and recording.
 
 mod app;
@@ -9,9 +9,13 @@ mod collect;
 mod delta;
 mod film;
 mod fixture;
+mod git_art;
+mod git_metrics;
+mod git_story;
 mod hardware;
 mod history;
 mod host;
+mod launch;
 mod live;
 mod look;
 mod machine;
@@ -38,94 +42,45 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, WindowAppearance, WindowBounds,
     WindowOptions, point, px, size,
 };
+use launch::{GitEntry, Options};
 use live::Snapshot;
 use look::{ThinIcons, set_theme, typeface_is_installed};
 use story::{Journey, script};
 use telemetry::Fleet;
 
-const USAGE: &str = "\
-Usage: fleet [options]
-  --compact                open at 940x640 instead of 1360x860
-  --theme <light|dark>     override the system appearance
-  --connect <machines.json> read these machines over SSH, with nothing installed on them
-  --discover               print a machines file for this Tailscale network, then exit
-  --live <file.json>       show real readings from a file and follow it as it changes
-  --replay <file.json>     play recorded snapshots in a loop, such as a changing build queue
-  --delta-status <file>    match saved Delta thread status metadata with --live runs
-  --verify                 play and check the walkthrough in a real window, then exit
-  --stills <dir>           write window-only stills at both sizes, light and dark; with
-                           --live or --connect, three stills of the fleet as it is now
-  --record <file.mp4>      record the walkthrough (needs ffmpeg)";
-
-#[derive(Default)]
-struct Options {
-    compact: bool,
-    theme: Option<ThemeMode>,
-    live: Option<PathBuf>,
-    replay: Option<PathBuf>,
-    delta_status: Option<PathBuf>,
-    connect: Option<PathBuf>,
-    discover: bool,
-    verify: bool,
-    stills: Option<PathBuf>,
-    record: Option<PathBuf>,
-}
-
-fn parse_options() -> Result<Options, String> {
-    let mut options = Options::default();
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
-        match arg.as_str() {
-            "--compact" => options.compact = true,
-            "--theme" => {
-                options.theme = Some(match value()?.as_str() {
-                    "light" => ThemeMode::Light,
-                    "dark" => ThemeMode::Dark,
-                    other => return Err(format!("unknown theme `{other}`")),
-                });
-            }
-            "--delta-status" => options.delta_status = Some(value()?.into()),
-            "--live" => options.live = Some(value()?.into()),
-            "--replay" => options.replay = Some(value()?.into()),
-            "--connect" => options.connect = Some(value()?.into()),
-            "--discover" => options.discover = true,
-            "--verify" => options.verify = true,
-            "--stills" => options.stills = Some(value()?.into()),
-            "--record" => options.record = Some(value()?.into()),
-            "--help" | "-h" => {
-                println!("{USAGE}");
-                std::process::exit(0);
-            }
-            other => return Err(format!("unknown option `{other}`\n{USAGE}")),
-        }
+impl Options {
+    fn window_size(&self) -> (f32, f32) {
+        if self.compact { COMPACT } else { WIDE }
     }
-    let real = [&options.live, &options.connect, &options.replay]
-        .into_iter()
-        .flatten()
-        .count();
-    if options.delta_status.is_some() && (options.live.is_none() || options.discover) {
-        return Err("--delta-status requires --live".into());
-    }
-    if real > 1 {
-        return Err("choose one of --live, --connect and --replay".into());
-    }
-    if real > 0 && (options.verify || options.record.is_some()) {
-        return Err("the walkthrough only knows the synthetic fleet".into());
-    }
-    Ok(options)
 }
 
 fn main() {
-    let options = parse_options().unwrap_or_else(|message| {
-        eprintln!("fleet: {message}");
+    let Some(options) = Options::parse(std::env::args_os().skip(1)).unwrap_or_else(|message| {
+        eprintln!("GPUI Graph: {message}");
         std::process::exit(2);
-    });
+    }) else {
+        println!("{}", launch::USAGE);
+        return;
+    };
+    let theme = options.theme.unwrap_or(ThemeMode::Light);
+    match &options.git {
+        Some(GitEntry::Capture { dir, record }) => {
+            return git_story::capture(dir, options.window_size(), theme, *record);
+        }
+        Some(GitEntry::Benchmark(path)) => {
+            return git_metrics::run(path, options.window_size(), theme);
+        }
+        _ => {}
+    }
     if options.discover {
         let found = collect::discover().unwrap_or_else(|error| fail(&error));
         println!("{found}");
         return;
     }
+    run_workspace(options);
+}
+
+fn run_workspace(options: Options) {
     let cannot_use = |path: &Path, error: &str| -> ! {
         fail(&format!("cannot use {}: {error}", path.display()))
     };
@@ -148,7 +103,14 @@ fn main() {
         (_, Some(hosts)) => Some(Snapshot::of(hosts)),
         _ => None,
     };
-    if let (Some(dir), Some(snapshot)) = (&options.stills, &live) {
+    capture_compute(&options, live.as_ref());
+    if options.stills.is_none() && options.record.is_none() {
+        open_window(options, live, hosts, frames);
+    }
+}
+
+fn capture_compute(options: &Options, live: Option<&Snapshot>) {
+    if let (Some(dir), Some(snapshot)) = (&options.stills, live) {
         let theme = options.theme.unwrap_or(ThemeMode::Dark);
         film::photograph(&snapshot.fleet(now()), dir, theme);
     } else if let Some(dir) = &options.stills {
@@ -164,9 +126,6 @@ fn main() {
     }
     if let Some(file) = &options.record {
         film::record(file, options.theme.unwrap_or(ThemeMode::Dark));
-    }
-    if options.stills.is_none() && options.record.is_none() {
-        open_window(options, live, hosts, frames);
     }
 }
 
@@ -184,7 +143,7 @@ fn now() -> u64 {
 }
 
 fn fail(message: &str) -> ! {
-    eprintln!("fleet: {message}");
+    eprintln!("GPUI Graph: {message}");
     std::process::exit(1);
 }
 
@@ -319,20 +278,22 @@ fn open_window(
     hosts: Option<Vec<Host>>,
     frames: Option<Vec<Fleet>>,
 ) {
-    let (width, height) = if options.compact { COMPACT } else { WIDE };
+    let local_only = options.local_only();
+    let (width, height) = options.window_size();
+    let verifying = options.verify || matches!(options.git, Some(GitEntry::Verify));
     gpui_kit::application()
         .with_assets(ThinIcons)
         .run(move |cx| {
             gpui_kit::init(cx);
             bind_keys(cx);
-            settings::init(settings::file().filter(|_| !options.verify), cx);
+            settings::init(settings::file().filter(|_| !verifying), cx);
             cx.set_menus(app::menus());
             if !typeface_is_installed(cx) {
-                eprintln!("fleet: IBM Plex Sans is not installed, so the system font is used");
+                eprintln!("GPUI Graph: IBM Plex Sans is not installed, so the system font is used");
             }
             let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
             let mut titlebar = TitleBar::title_bar_options();
-            titlebar.title = Some("Fleet".into());
+            titlebar.title = Some("GPUI Graph".into());
             titlebar.traffic_light_position =
                 Some(point(px(12.0), px((TOOLBAR_HEIGHT - 14.0) * 0.5)));
             let window_options = WindowOptions {
@@ -357,10 +318,16 @@ fn open_window(
                         })
                         .detach();
                 }
-                cx.new(|cx| FleetApp::new(fleet, window, cx))
+                cx.new(|cx| {
+                    let mut app = FleetApp::new(fleet, window, cx);
+                    if local_only {
+                        app.defer_sample_compute();
+                    }
+                    app
+                })
             });
             cx.spawn(async move |cx| {
-                let (window, app) = opening.await.expect("open the fleet window");
+                let (window, app) = opening.await.expect("open GPUI Graph");
                 cx.update(move |cx| {
                     cx.activate(true);
                     match (options.live, hosts, live) {
@@ -373,13 +340,37 @@ fn open_window(
                     if let Some(frames) = frames {
                         play(frames, &app, cx);
                     }
-                    if options.verify {
-                        verify(window, app, cx);
-                    }
+                    start_view(options.git, options.verify, window, app, cx);
                 });
             })
             .detach();
         });
+}
+
+fn start_view(
+    git: Option<GitEntry>,
+    verify_compute: bool,
+    window: AnyWindowHandle,
+    app: Entity<FleetApp>,
+    cx: &mut App,
+) {
+    match git {
+        Some(GitEntry::Repository(path)) => {
+            cx.update_window(window, |_, window, cx| {
+                app.update(cx, |app, cx| app.open_repository(path, window, cx));
+            })
+            .expect("open repository in the new window");
+        }
+        Some(GitEntry::Example) => {
+            cx.update_window(window, |_, window, cx| {
+                app.update(cx, |app, cx| app.open_example(window, cx));
+            })
+            .expect("open the offline example");
+        }
+        Some(GitEntry::Verify) => git_story::verify(window, app, cx),
+        None if verify_compute => verify(window, app, cx),
+        _ => {}
+    }
 }
 
 /// Play the walkthrough in the real window. The camera runs on the real clock here.
