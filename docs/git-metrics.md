@@ -35,10 +35,10 @@ RUST_PATH="$(dirname "$(rustup which rustc)"):$PATH"
 PATH="$RUST_PATH" cargo test --locked -p gpui-graph-history --test stress -- --nocapture
 ```
 
-To point the Zed parity test at a specific local full clone:
+Run the opt-in parity test with an explicit full clone.
 
 ```sh
-ZED_PIN_REPO=/path/to/zed PATH="$RUST_PATH" cargo test --locked -p gpui-graph-history --test stress zed_pin -- --nocapture
+ZED_REPOSITORY=/path/to/zed PATH="$RUST_PATH" cargo test --locked -p gpui-graph-history --test stress zed_pin -- --ignored --nocapture
 ```
 
 ### 2. Native GPUI Benchmark Driver (`--bench-git`)
@@ -49,7 +49,7 @@ Compare backends with identical repository, viewport size, theme, and hardware (
 # Default backend (gpui-fast) — release build
 PATH="$RUST_PATH" cargo run --release --locked -- --bench-git /path/to/repo --theme light > bench-fast.json
 
-# Upstream backend (stock or patched GPUI #1280) — release build
+# Patched upstream backend (GPUI #1280) — release build
 PATH="$RUST_PATH" cargo run --release --locked --no-default-features --features upstream -- --bench-git /path/to/repo --theme light > bench-upstream.json
 
 # Compact viewport (940x640) and dark theme
@@ -130,46 +130,6 @@ PATH="$RUST_PATH" cargo run --release --locked -- --bench-git /path/to/repo --co
 }
 ```
 
-## Observed Measurements
+## Release results
 
-> Note: All numbers below are real observed outputs on this machine (debug profile where noted). Lead runs release comparisons across `fast`, stock `upstream`, and patched `upstream` (`29b8dc47`). No values are fabricated.
-
-### Stress & Parity Suite (`cargo test --locked -p gpui-graph-history --test stress`, debug profile)
-
-- **6 / 6 tests passed** in `1.77 s` (macOS `aarch64`, Rust `1.100.0`):
-  - `simulated_1000_agents_topology_forks_retries_and_two_checkouts`: **passed** (1,000 unique simulated agents, 3-parent merges, unmerged forks, retry dispositions, two checkouts on `refs/heads/main`).
-  - `revocation_with_open_search_purges_rows_counts_excerpts_and_stale_back_targets`: **passed** (open search rows, counts, excerpts, restricted records, `NavigationHistory` Back targets, and `RequestGate` tokens purged immediately; second checkout preserved).
-  - `two_real_git_checkouts_pointing_at_same_branch_are_isolated_and_read_only`: **passed** (two independent clones + detached linked worktree, distinct IDs, 3-parent merge preserved, zero Git mutation).
-  - `visible_work_and_lanes_bounded_independently_of_total_history_size`: **passed**
-    - Small (1,000 commits, 1,000 agents): `33` visible nodes / `514` laid-out nodes, `7` lanes.
-    - Large (2,058 commits, 1,000 agents): `33` visible nodes / `2,048` laid-out nodes, `7` lanes.
-  - `two_checkouts_same_branch_search_disambiguation_and_100_warm_queries`: **passed**
-    - 100 warm queries across `2 × 1,000` commits: `p50 = 2.70 ms`, `p95 = 10.17 ms`.
-  - `zed_pin_full_clone_parity_and_cold_neighborhood_scale`: **passed**
-    - Reachable commits: `41,356` (exact OID set + ordered parent list match against `git rev-list --parents`).
-    - First-parent commits: `27,797` (exact match against `git rev-list --first-parent --count`).
-    - Cold 200-commit neighborhood read: `424.0 ms`; full DAG read: `549.4 ms` (`has_commit_graph = false`).
-
-### Native GPUI Benchmark Smoke Run (`--bench-git . --theme light`, debug profile, `fast` backend)
-
-Observed on macOS `aarch64` (8 cores), `1360×860` (`2.0×` backing scale), `IBM Plex Sans` installed, `GPUI-Graph` local repository (`53` commits):
-
-| Group | Samples | Wall p50 (ms) | Wall p95 (ms) | CPU p50 (ms) | CPU p95 (ms) | Details |
-|---|---:|---:|---:|---:|---:|---|
-| `cold_neighborhood` | 1 | 246.32 | 246.32 | 79.86 | 79.86 | `data=240.2 ms + render=6.1 ms`, `first_frame_rendered=true`, `9` mounted |
-| `cold_full_index` | 1 | 296.3 | 296.3 | — | — | `53` commits indexed |
-| `warm_search` | 100 | 35.32 | 48.16 | 35.32 | 46.99 | `100/100` non-empty, budget `<= 100 ms` met |
-| `warm_history` | 100 | 19.99 | 30.78 | 19.80 | 30.22 | `100/100` selection changes, `3–21` mounted, budget `<= 50 ms` met |
-| `steady_pan` | 600 | 6.45 | 13.28 | 6.44 | 11.96 | `0` routes found/frame, budget `<= 16.7 ms` met |
-| `overview_markers` (integrated) | 120 | 4.33 | 4.98 | — | — | `zoom = 0.28` |
-| `overview_markers` (layer) | 120 | 0.52 | 0.54 | — | — | `1,008` 9×9 markers |
-| `drawer_scrolling` (History) | 60 | 5.28 | 5.53 | 5.28 | 5.52 | `git-history-scroll` |
-| `drawer_scrolling` (Details) | 60 | 6.19 | 6.36 | 6.19 | 6.34 | `git-details-scroll` |
-| `range_expansion` (expand / collapse) | 15 | 15.46 / 15.13 | 18.76 / 16.25 | 15.45 / 15.13 | 18.66 / 16.20 | 35-member range (`17 -> 21` mounted) |
-| `background_dots` (layer) | 120 | 0.93 | 0.97 | 0.93 | 0.97 | `2,052` 1.5×1.5 rounded dots |
-| `wires` (layer) | 120 | 0.31 | 0.38 | 0.31 | 0.38 | `96` 1.25-unit wires |
-| `text` (layer) | 120 | 0.90 | 1.03 | 0.89 | 1.03 | `42` IBM Plex Sans rows |
-| `illustrated_nodes` (layer) | 120 | 0.70 | 0.73 | 0.70 | 0.73 | `32` 56×56 `git_art::glyph` nodes |
-
-- Peak RSS across the entire benchmark run: `139.73 MiB`.
-- Release-mode multi-backend comparisons (`fast` vs stock `upstream` vs patched `upstream` `29b8dc47`) against the full 41,356-commit Zed clone are executed by the lead using the commands above.
+See the [three-renderer comparison](git-bench/README.md) for the measured values and per-run reports on the full Zed clone. The [verification record](git-verification.md) explains the distinction between native input journeys, offscreen rendering and latency measurements.

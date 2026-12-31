@@ -26,7 +26,6 @@ use gpui_graph_history::search::{
 const ZED_PIN_OID: &str = "a83ce67129ca2ba66addf5f5707cd2aa775f9f5b";
 const ZED_EXPECTED_REACHABLE: usize = 41_356;
 const ZED_EXPECTED_FIRST_PARENT: usize = 27_797;
-const DEFAULT_ZED_PIN_DIR: &str = "/private/tmp/gpui-graph-git.Rtg32j/zed";
 
 /// Deterministic 40-char lowercase SHA-1 hex OID for test-only synthetic commits.
 fn synthetic_oid(tag: u32, seq: u32) -> String {
@@ -1009,26 +1008,12 @@ fn two_real_git_checkouts_pointing_at_same_branch_are_isolated_and_read_only() {
     assert_eq!(run_git(&primary, &["status", "--porcelain"]), status_before);
 }
 
-fn zed_pin_repo_path() -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("ZED_PIN_REPO") {
-        let p = PathBuf::from(custom);
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    let default = PathBuf::from(DEFAULT_ZED_PIN_DIR);
-    default.exists().then_some(default)
-}
-
 #[test]
+#[ignore = "set ZED_REPOSITORY to a complete local clone containing the target revision"]
 fn zed_pin_full_clone_parity_and_cold_neighborhood_scale() {
-    let Some(zed_path) = zed_pin_repo_path() else {
-        eprintln!(
-            "skipping Zed pin parity check: neither ZED_PIN_REPO nor {DEFAULT_ZED_PIN_DIR} exists"
-        );
-        return;
-    };
-
+    let zed_path = PathBuf::from(
+        std::env::var_os("ZED_REPOSITORY").expect("ZED_REPOSITORY must point to a full clone"),
+    );
     let repo = Repository::open(&zed_path).expect("open read-only Zed pin checkout");
     let boundaries = repo.boundaries().expect("read boundaries");
     assert!(
