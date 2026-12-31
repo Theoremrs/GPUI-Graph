@@ -21,8 +21,8 @@ use gpui_graph_canvas::{
 };
 use gpui_graph_history::icons;
 use gpui_graph_history::layout::{
-    self, BoundaryKind, DEFAULT_MAX_VISIBLE_NODES, EdgeKind, Layout, LayoutNode, LayoutOptions,
-    NodeKind, Rect, VisibleSubgraph,
+    self, BoundaryKind, DEFAULT_MAX_VISIBLE_NODES, EdgeKind, IndexedLayout, LayoutNode,
+    LayoutOptions, NodeKind, Rect, VisibleSubgraph,
 };
 use gpui_graph_history::model::Snapshot;
 use gpui_graph_history::navigation::{DOUBLE_CLICK_COALESCE_MS, Lens, Location};
@@ -74,7 +74,7 @@ struct SyncStamp {
 pub(crate) struct GitGraph {
     host: Entity<GitGraphHost>,
     canvas: Entity<GraphCanvasView<GitGraphHost>>,
-    layout: Layout,
+    layout: IndexedLayout,
     rows: Arc<Vec<String>>,
     mounted: Arc<AtomicUsize>,
     stamp: Option<SyncStamp>,
@@ -128,7 +128,7 @@ impl GitGraph {
                     app.graph.pending_reveal = Some((pid, focus));
                 }
             }
-            if app.graph.layout.nodes.len() <= DEFAULT_MAX_VISIBLE_NODES {
+            if app.graph.layout.layout().nodes.len() <= DEFAULT_MAX_VISIBLE_NODES {
                 return;
             }
             let Some(view_rect) = viewport_canvas_rect(canvas_entity.read(cx)) else {
@@ -152,7 +152,7 @@ impl GitGraph {
         Self {
             host,
             canvas,
-            layout: Layout::default(),
+            layout: IndexedLayout::default(),
             rows: Arc::new(Vec::new()),
             mounted,
             stamp: None,
@@ -197,7 +197,7 @@ impl GitGraph {
         self.canvas.update(cx, |canvas, cx| {
             canvas.set_transform(transform, cx);
         });
-        if self.layout.nodes.len() > DEFAULT_MAX_VISIBLE_NODES
+        if self.layout.layout().nodes.len() > DEFAULT_MAX_VISIBLE_NODES
             && let Some(view_rect) = viewport_canvas_rect(self.canvas.read(cx))
         {
             let selected = self.host.read(cx).selected_key.clone();
@@ -271,7 +271,7 @@ impl GitGraph {
 
         // Recompute layout whenever topology changed OR selected key was hidden inside a folded range.
         let need_relayout = !same_topology
-            || self.layout.is_folded(&loc.key)
+            || self.layout.layout().is_folded(&loc.key)
             || (loc.lens == Lens::Decisions && key_changed);
 
         if need_relayout {
@@ -279,13 +279,12 @@ impl GitGraph {
                 anchor_x,
                 ..LayoutOptions::default()
             };
-            self.layout = layout::project_with_options(&source, loc, &options);
-            self.rows = Arc::new(self.layout.rows.clone());
+            let projected = layout::project_with_options(&source, loc, &options);
+            self.rows = Arc::new(projected.rows.clone());
+            self.layout = IndexedLayout::new(projected);
         } else {
-            // Update selection marker in-place without relayout churn.
-            for node in &mut self.layout.nodes {
-                node.selected = node.id == loc.key;
-            }
+            // Update selection marker in-place without relayout or index rebuild churn.
+            self.layout.set_selected(&loc.key);
         }
 
         let selected_target = self.resolve_display_key(&loc.key);
@@ -307,7 +306,7 @@ impl GitGraph {
                 Arc::clone(&source),
                 loc.lens,
                 selected_target.clone(),
-                self.layout.empty_notice.clone(),
+                self.layout.layout().empty_notice.clone(),
                 visible,
                 view_rect,
                 cx,
@@ -344,7 +343,7 @@ impl GitGraph {
     /// Drop all retained graph data, placements, caches, rows, stamp, and host snapshot
     /// (called e.g. when the last authorized source is revoked).
     pub(crate) fn clear(&mut self, cx: &mut Context<FleetApp>) {
-        self.layout = Layout::default();
+        self.layout = IndexedLayout::default();
         self.rows = Arc::new(Vec::new());
         self.stamp = None;
         self.pending_reveal = None;
@@ -370,7 +369,7 @@ impl GitGraph {
 
     /// Whether `key` is currently hidden inside a collapsed range.
     pub(crate) fn is_folded(&self, key: &str) -> bool {
-        self.layout.is_folded(key)
+        self.layout.layout().is_folded(key)
     }
 
     pub(crate) fn canvas_view(&self) -> &Entity<GraphCanvasView<GitGraphHost>> {
@@ -385,11 +384,7 @@ impl GitGraph {
             return Some(key.to_string());
         }
         // In Decisions lens, selecting a commit resolves to its selected evidence node if present.
-        self.layout
-            .nodes
-            .iter()
-            .find(|n| n.selected)
-            .map(|n| n.id.clone())
+        self.layout.selected_node().map(|n| n.id.clone())
     }
 
     fn placement_for_key(&self, key: &str) -> Option<PlacementId> {

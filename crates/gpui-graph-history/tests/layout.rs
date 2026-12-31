@@ -8,7 +8,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use gpui_graph_history::example;
 use gpui_graph_history::layout::{
-    self, BoundaryKind, DEFAULT_MAX_VISIBLE_NODES, EdgeKind, LayoutOptions, NodeKind, Rect,
+    self, BoundaryKind, DEFAULT_MAX_VISIBLE_NODES, EdgeKind, IndexedLayout, LayoutEdge,
+    LayoutOptions, NodeKind, Rect,
 };
 use gpui_graph_history::model::{
     Commit, Comparison, Evidence, Link, NO_LINKED_DECISIONS_MESSAGE, Ref, Snapshot, commit_key,
@@ -836,4 +837,161 @@ fn containing_range_works_from_decisions_and_large_ranges_expand_and_track_subra
         laid_mid.is_folded(&c5_key),
         "omitted commit must be reported as folded"
     );
+}
+
+#[test]
+fn indexed_layout_visible_window_matches_layout_visible_window_exactly() {
+    // 1. Multi-branch, multi-merge, high-fanout graph with >16 boundary crossings,
+    //    parallel edges, captions, and a dangling edge to stress exact edge/neighbor ordering.
+    let mut commits = Vec::new();
+    let root = make_oid(1);
+    commits.push(make_commit(&root, &[], "2026-01-01T00:00:00Z", "root"));
+    let mut main_tip = root;
+    // Create 30 side branches off early commits that merge later so a small viewport crosses >16 edges.
+    for b in 0..30u32 {
+        let side = make_oid(100 + b);
+        commits.push(make_commit(
+            &side,
+            &[&main_tip],
+            &format!("2026-01-01T01:{:02}:00Z", b),
+            &format!("side {b}"),
+        ));
+        let next_main = make_oid(200 + b);
+        commits.push(make_commit(
+            &next_main,
+            &[&main_tip, &side],
+            &format!("2026-01-01T02:{:02}:00Z", b),
+            &format!("merge {b}"),
+        ));
+        main_tip = next_main;
+    }
+    // Add a long foldable stretch plus tail commits.
+    for i in 0..25u32 {
+        let next = make_oid(500 + i);
+        commits.push(make_commit(
+            &next,
+            &[&main_tip],
+            &format!("2026-01-01T03:{:02}:00Z", i),
+            &format!("tail {i}"),
+        ));
+        main_tip = next;
+    }
+
+    let snap = Snapshot::new(
+        "test:cull-eq",
+        "acme/cull",
+        "CullEq",
+        main_tip,
+        "refs/heads/main",
+        commits,
+    )
+    .unwrap();
+    let loc = Location::history(&snap.id, commit_key(&make_oid(210)));
+    let mut base_layout = layout::project(&snap, &loc);
+    // Add a high-fanout hub (>20 incident edges) and a dangling edge to verify exact cap/dangling semantics.
+    for target_idx in 0..24 {
+        let from = base_layout.nodes[0].id.clone();
+        let to = base_layout.nodes[(target_idx + 1).min(base_layout.nodes.len() - 1)]
+            .id
+            .clone();
+        base_layout.edges.push(LayoutEdge {
+            id: format!("fanout:{target_idx}"),
+            from,
+            to,
+            kind: EdgeKind::RangeConnector,
+        });
+    }
+    base_layout.edges.push(LayoutEdge {
+        id: "dangling:missing".into(),
+        from: base_layout.nodes[0].id.clone(),
+        to: "commit:does-not-exist".into(),
+        kind: EdgeKind::RangeConnector,
+    });
+
+    let mut indexed = IndexedLayout::new(base_layout.clone());
+    assert_eq!(indexed.layout(), &base_layout);
+
+    let bounds = base_layout.bounds.expect("non-empty layout bounds");
+    let viewports = [
+        None,
+        Some(Rect::new(bounds.x - 100.0, bounds.y - 50.0, 420.0, 320.0)),
+        Some(Rect::new(bounds.x + 250.0, bounds.y, 500.0, 400.0)),
+        Some(Rect::new(bounds.x + 900.0, bounds.y + 80.0, 600.0, 360.0)),
+        Some(Rect::new(bounds.right() - 350.0, bounds.y, 450.0, 500.0)),
+        Some(Rect::new(
+            bounds.right() + 5000.0,
+            bounds.bottom() + 5000.0,
+            300.0,
+            300.0,
+        )),
+    ];
+    let first_id = base_layout.nodes[0].id.clone();
+    let mid_id = base_layout.nodes[base_layout.nodes.len() / 2].id.clone();
+    let last_id = base_layout.nodes.last().unwrap().id.clone();
+    let anchors = [
+        None,
+        Some(first_id.as_str()),
+        Some(mid_id.as_str()),
+        Some(last_id.as_str()),
+        Some("commit:missing"),
+    ];
+
+    for vp in viewports {
+        for anchor in anchors {
+            for overscan in [0.0, 120.0, 320.0] {
+                for cap in [1usize, 5, 12, 32, DEFAULT_MAX_VISIBLE_NODES] {
+                    let expected = base_layout.visible_window(vp, anchor, overscan, cap);
+                    let actual = indexed.visible_window(vp, anchor, overscan, cap);
+                    assert_eq!(
+                        actual, expected,
+                        "mismatch for vp={vp:?}, anchor={anchor:?}, overscan={overscan}, cap={cap}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. In-place selection mutation via IndexedLayout::set_selected matches mutating Layout directly.
+    for new_sel in [
+        first_id.as_str(),
+        last_id.as_str(),
+        "commit:missing",
+        mid_id.as_str(),
+    ] {
+        for node in &mut base_layout.nodes {
+            node.selected = node.id == new_sel;
+        }
+        indexed.set_selected(new_sel);
+        assert_eq!(indexed.layout(), &base_layout);
+        for vp in [viewports[0], viewports[2], viewports[5]] {
+            assert_eq!(
+                indexed.visible_window(vp, None, 200.0, 16),
+                base_layout.visible_window(vp, None, 200.0, 16)
+            );
+            assert_eq!(
+                indexed.visible_window(vp, Some(new_sel), 200.0, 16),
+                base_layout.visible_window(vp, Some(new_sel), 200.0, 16)
+            );
+        }
+    }
+
+    // 3. Zed cases in both Commits and Decisions lenses.
+    for snap in example::windows(true) {
+        for lens in [Lens::Commits, Lens::Decisions] {
+            let mut l = Location::history(&snap.id, commit_key(&snap.tip));
+            l.lens = lens;
+            let raw = layout::project(&snap, &l);
+            let idx = IndexedLayout::new(raw.clone());
+            let b = raw.bounds.unwrap_or_default();
+            let vp = Some(Rect::new(b.x, b.y, 450.0, 320.0));
+            assert_eq!(
+                idx.visible_window(vp, Some(&l.key), 100.0, 8),
+                raw.visible_window(vp, Some(&l.key), 100.0, 8)
+            );
+            assert_eq!(
+                idx.visible_window(None, Some(&l.key), 100.0, 8),
+                raw.visible_window(None, Some(&l.key), 100.0, 8)
+            );
+        }
+    }
 }

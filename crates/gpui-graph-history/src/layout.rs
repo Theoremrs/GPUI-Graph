@@ -8,6 +8,8 @@ mod commits;
 mod cull;
 mod decisions;
 
+pub use cull::IndexedLayout;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
