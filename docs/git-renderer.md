@@ -122,14 +122,14 @@ CARGO_TARGET_DIR="$PWD/target" RUSTC="$(rustup which --toolchain 1.100.0 rustc)"
 # 5. Stock upstream build (fleet -> crates.io gpui 0.3.0, zero tracked file edits)
 scripts/git-renderer.sh stock-app build --no-default-features --features upstream --bin fleet
 
-# 6. Headless canvas benchmarks: patched upstream vs stock upstream (lead release runs)
+# 6. Headless canvas benchmarks: patched upstream vs stock upstream
 CARGO_TARGET_DIR="$PWD/target" RUSTC="$(rustup which --toolchain 1.100.0 rustc)" \
   rustup run 1.100.0 cargo bench --locked --manifest-path crates/gpui-graph-bench/Cargo.toml --bench canvas -- --save-baseline patched
 
 scripts/git-renderer.sh stock-bench bench --bench canvas -- --save-baseline stock
 ```
 
-For final §10 acceptance measurements on the M1 Mac mini (owned by the lead), compare **default (`fast`)**, **stock upstream (`0.3.0`)**, and **patched upstream (`0.3.0+pr1280`)** with identical fixture, window size, zoom, display scale, and hardware, isolating background dots, overview markers, wires, text, illustrated nodes, drawer scrolling, and range expansion, and reporting p50/p95 CPU, input-to-visible-selection, frame time, peak RSS, and mounted node count.
+The [full Zed comparison](git-bench/README.md) uses separate optimized application binaries. The [active Cargo trees](git-bench/trees.txt) show each path from the host or benchmark to the renderer. Local paths are normalized to the project root and the two temporary stock manifests.
 
 ## 6. Licenses & Remaining Limitations
 

@@ -1,0 +1,108 @@
+=== 1. Root default (fast) -> gpui-fast ===
+gpui-fast v0.1.24
+├── gpui-base v1.1.0
+│   ├── gpui-component v1.1.0
+│   │   └── gpui-kit v1.1.0
+│   │       ├── fleet v1.0.0 (.)
+│   │       └── gpui-graph-canvas v1.0.0 (./crates/gpui-graph-canvas)
+│   │           └── fleet v1.0.0 (.)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui-component v1.1.0 (*)
+├── gpui-fast-apple v0.1.24
+│   └── gpui-fast-macos v0.1.24
+│       └── gpui-fast-platform v0.1.24
+│           └── gpui-kit v1.1.0 (*)
+├── gpui-fast-macos v0.1.24 (*)
+├── gpui-fast-platform v0.1.24 (*)
+├── gpui-kit v1.1.0 (*)
+└── gpui-kit-assets v1.1.0
+    ├── gpui-component v1.1.0 (*)
+    └── gpui-kit v1.1.0 (*)
+
+=== 2. Root patched upstream -> gpui ===
+gpui v0.3.0 (./vendor/gpui-0.3.0-pr1280)
+├── gpui-base v1.1.0
+│   ├── gpui-component v1.1.0
+│   │   └── gpui-kit v1.1.0
+│   │       ├── fleet v1.0.0 (.)
+│   │       └── gpui-graph-canvas v1.0.0 (./crates/gpui-graph-canvas)
+│   │           └── fleet v1.0.0 (.)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui-component v1.1.0 (*)
+├── gpui-kit v1.1.0 (*)
+├── gpui-kit-assets v1.1.0
+│   ├── gpui-component v1.1.0 (*)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui_platform v0.3.0
+│   └── gpui-kit v1.1.0 (*)
+├── gpui_platform_apple v0.3.0
+│   └── gpui_platform_macos v0.3.0
+│       └── gpui_platform v0.3.0 (*)
+└── gpui_platform_macos v0.3.0 (*)
+
+=== 3. Root stock upstream (crates.io 0.3.0) -> gpui ===
+gpui v0.3.0
+├── gpui-base v1.1.0
+│   ├── gpui-component v1.1.0
+│   │   └── gpui-kit v1.1.0
+│   │       ├── fleet v1.0.0 (<stock-app>)
+│   │       └── gpui-graph-canvas v1.0.0 (<stock-app>/crates/gpui-graph-canvas)
+│   │           └── fleet v1.0.0 (<stock-app>)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui-component v1.1.0 (*)
+├── gpui-kit v1.1.0 (*)
+├── gpui-kit-assets v1.1.0
+│   ├── gpui-component v1.1.0 (*)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui_platform v0.3.0
+│   └── gpui-kit v1.1.0 (*)
+├── gpui_platform_apple v0.3.0
+│   └── gpui_platform_macos v0.3.0
+│       └── gpui_platform v0.3.0 (*)
+└── gpui_platform_macos v0.3.0 (*)
+
+=== 4. Benchmark patched upstream -> gpui ===
+gpui v0.3.0 (./vendor/gpui-0.3.0-pr1280)
+├── gpui-base v1.1.0
+│   ├── gpui-component v1.1.0
+│   │   └── gpui-kit v1.1.0
+│   │       ├── gpui-graph-bench v1.0.0 (./crates/gpui-graph-bench)
+│   │       └── gpui-graph-canvas v1.0.0 (./crates/gpui-graph-canvas)
+│   │           └── gpui-graph-bench v1.0.0 (./crates/gpui-graph-bench)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui-component v1.1.0 (*)
+├── gpui-graph-bench v1.0.0 (./crates/gpui-graph-bench)
+├── gpui-kit v1.1.0 (*)
+├── gpui-kit-assets v1.1.0
+│   ├── gpui-component v1.1.0 (*)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui_platform v0.3.0
+│   ├── gpui-graph-bench v1.0.0 (./crates/gpui-graph-bench)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui_platform_apple v0.3.0
+│   └── gpui_platform_macos v0.3.0
+│       └── gpui_platform v0.3.0 (*)
+└── gpui_platform_macos v0.3.0 (*)
+
+=== 5. Benchmark stock upstream (crates.io 0.3.0) -> gpui ===
+gpui v0.3.0
+├── gpui-base v1.1.0
+│   ├── gpui-component v1.1.0
+│   │   └── gpui-kit v1.1.0
+│   │       ├── gpui-graph-bench v1.0.0 (<stock-bench>)
+│   │       └── gpui-graph-canvas v1.0.0 (./crates/gpui-graph-canvas)
+│   │           └── gpui-graph-bench v1.0.0 (<stock-bench>)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui-component v1.1.0 (*)
+├── gpui-graph-bench v1.0.0 (<stock-bench>)
+├── gpui-kit v1.1.0 (*)
+├── gpui-kit-assets v1.1.0
+│   ├── gpui-component v1.1.0 (*)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui_platform v0.3.0
+│   ├── gpui-graph-bench v1.0.0 (<stock-bench>)
+│   └── gpui-kit v1.1.0 (*)
+├── gpui_platform_apple v0.3.0
+│   └── gpui_platform_macos v0.3.0
+│       └── gpui_platform v0.3.0 (*)
+└── gpui_platform_macos v0.3.0 (*)
