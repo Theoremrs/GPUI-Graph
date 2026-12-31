@@ -1,0 +1,504 @@
+{
+  "format": "gpui-graph.acceptance.v1",
+  "fixture": "zed.json",
+  "context": "The Zed example after replay plus the existing sample Compute provider. Entries in extra_objects simulate additional provider data for tests only. Scope the abbreviated keys to their provider and source.",
+  "extra_objects": [
+    {
+      "key": "machine:mac-mini",
+      "label": "Mac mini",
+      "provider": "sample-compute",
+      "origin": "native-sample"
+    },
+    {
+      "key": "run:index-rebuild",
+      "label": "Rebuild search index",
+      "provider": "sample-compute",
+      "origin": "native-sample"
+    },
+    {
+      "key": "build:mac-mini/m1",
+      "label": "Search engine",
+      "provider": "sample-compute",
+      "origin": "native-sample"
+    },
+    {
+      "key": "build:build-server/b1",
+      "label": "Search engine",
+      "provider": "sample-compute",
+      "origin": "native-sample"
+    },
+    {
+      "key": "doc:streets",
+      "label": "Street plan",
+      "provider": "test-documents",
+      "origin": "test-only"
+    },
+    {
+      "key": "doc:private",
+      "label": "Unpublished canal schedule",
+      "provider": "test-documents",
+      "origin": "test-only",
+      "accessible": false
+    },
+    {
+      "key": "synthetic:one",
+      "oid": "abcd911111111111111111111111111111111111",
+      "provider": "test-collision",
+      "origin": "test-only"
+    },
+    {
+      "key": "synthetic:two",
+      "oid": "abcd922222222222222222222222222222222222",
+      "provider": "test-collision",
+      "origin": "test-only"
+    }
+  ],
+  "search": [
+    {
+      "query": "9bf75d5",
+      "action": "first",
+      "expected": [
+        "commit:9bf75d543485f1778362fedf27faf245146da531"
+      ],
+      "destination": "Git / Commits / Details"
+    },
+    {
+      "query": "9bf75d543485f1778362fedf27faf245146da531",
+      "action": "first",
+      "expected": [
+        "commit:9bf75d543485f1778362fedf27faf245146da531"
+      ]
+    },
+    {
+      "query": "9BF75D5",
+      "action": "first",
+      "expected": [
+        "commit:9bf75d543485f1778362fedf27faf245146da531"
+      ]
+    },
+    {
+      "query": "#63322",
+      "action": "first",
+      "expected": [
+        "pr:63322"
+      ],
+      "destination": "Git / Decisions / Details"
+    },
+    {
+      "query": "63322",
+      "action": "first",
+      "expected": [
+        "pr:63322"
+      ]
+    },
+    {
+      "query": "#61299",
+      "action": "first",
+      "expected": [
+        "issue:61299"
+      ]
+    },
+    {
+      "query": "\"expanded folders\"",
+      "action": "includes",
+      "expected": [
+        "review:6020488479"
+      ]
+    },
+    {
+      "query": "git_graph.rs",
+      "action": "includes",
+      "expected": [
+        "path:crates/git_ui/src/git_graph.rs"
+      ],
+      "known_changes": [
+        "commit:9bf75d543485f1778362fedf27faf245146da531",
+        "commit:d5b6a7f1ec4610dd58ee71a199581eed3ac5ada0"
+      ]
+    },
+    {
+      "query": "type:commit 0943bcb",
+      "action": "first",
+      "expected": [
+        "commit:0943bcb76cd57b06f35bb8ef7885368e24205527"
+      ],
+      "unfold": "receipts"
+    },
+    {
+      "query": "repo:zed-industries/zed 13fc525",
+      "action": "first",
+      "expected": [
+        "commit:13fc52572759aafc5a72c85d5e2a9a10371d26e8"
+      ]
+    },
+    {
+      "query": "path:crates/multi_buffer 0dd09b6",
+      "action": "first",
+      "expected": [
+        "commit:0dd09b6097b8245e1d7f0a4ace99b831e813c8d8"
+      ]
+    },
+    {
+      "query": "Mac mini",
+      "action": "first",
+      "expected": [
+        "machine:mac-mini"
+      ],
+      "destination": "Compute / Machines"
+    },
+    {
+      "query": "Rebuild search index",
+      "action": "first",
+      "expected": [
+        "run:index-rebuild"
+      ]
+    },
+    {
+      "query": "Search engine",
+      "action": "choose",
+      "expected": [
+        "build:mac-mini/m1",
+        "build:build-server/b1"
+      ]
+    },
+    {
+      "query": "street plan",
+      "action": "none",
+      "expected": []
+    },
+    {
+      "query": "street plan",
+      "action": "first",
+      "expected": [
+        "doc:streets"
+      ],
+      "enable": "test-documents"
+    },
+    {
+      "query": "Unpublished canal schedule",
+      "action": "none",
+      "expected": [],
+      "enable": "test-documents",
+      "forbid": [
+        "counts",
+        "snippets",
+        "history",
+        "suggestions"
+      ]
+    },
+    {
+      "query": "abcd9",
+      "action": "choose",
+      "expected": [
+        "synthetic:one",
+        "synthetic:two"
+      ],
+      "enable": "test-collision"
+    },
+    {
+      "query": "abcd91",
+      "action": "first",
+      "expected": [
+        "synthetic:one"
+      ],
+      "enable": "test-collision"
+    },
+    {
+      "query": "zzzzmissingrecord",
+      "action": "none",
+      "expected": []
+    }
+  ],
+  "glyph_keys": {
+    "git": [
+      "terminal",
+      "merge",
+      "branch",
+      "tag",
+      "revert"
+    ],
+    "discussion": [
+      "issue",
+      "proposal",
+      "comment",
+      "review",
+      "decision",
+      "reference"
+    ],
+    "code": [
+      "file",
+      "python",
+      "rust",
+      "folder",
+      "diff",
+      "selection",
+      "clipboard",
+      "command"
+    ],
+    "engineering": [
+      "test",
+      "build",
+      "dependency",
+      "configuration",
+      "deployment",
+      "kubernetes",
+      "storage",
+      "concurrency",
+      "agent"
+    ]
+  },
+  "icons": [
+    {
+      "input": {
+        "lens": "commits",
+        "kind": "commit",
+        "parent_count": 0
+      },
+      "glyph": "terminal"
+    },
+    {
+      "input": {
+        "lens": "commits",
+        "kind": "commit",
+        "parent_count": 1,
+        "subject": "python"
+      },
+      "glyph": "terminal"
+    },
+    {
+      "input": {
+        "lens": "commits",
+        "kind": "commit",
+        "parent_count": 1,
+        "title": "Merge handling for parser"
+      },
+      "glyph": "terminal"
+    },
+    {
+      "input": {
+        "lens": "commits",
+        "kind": "commit",
+        "parent_count": 2
+      },
+      "glyph": "merge"
+    },
+    {
+      "input": {
+        "lens": "commits",
+        "kind": "commit",
+        "parent_count": 3
+      },
+      "glyph": "merge"
+    },
+    {
+      "input": {
+        "lens": "commits",
+        "kind": "commit",
+        "parent_count": 1,
+        "verified_reversal": true
+      },
+      "glyph": "revert"
+    },
+    {
+      "input": {
+        "lens": "commits",
+        "kind": "ref",
+        "ref_type": "tag"
+      },
+      "glyph": "tag"
+    },
+    {
+      "input": {
+        "lens": "commits",
+        "kind": "ref",
+        "ref_type": "branch"
+      },
+      "glyph": "branch"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "binding": {
+          "path": "importer.py"
+        },
+        "title": "Adopt Python over Rust"
+      },
+      "glyph": "python"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "binding": {
+          "path": "importer.py"
+        },
+        "title": "Retire the Python importer"
+      },
+      "glyph": "python"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "selected": "Rust",
+        "rejected": [
+          "Python"
+        ]
+      },
+      "glyph": "rust"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "open_options": [
+          "Rust",
+          "Python"
+        ]
+      },
+      "glyph": "decision"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "selected": "k8s"
+      },
+      "glyph": "kubernetes"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "binding": {
+          "path": "infra.yaml"
+        },
+        "title": "Configuration"
+      },
+      "glyph": "configuration"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "title": "Authentication foundation"
+      },
+      "glyph": "decision"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "title": "Improve Vim motion"
+      },
+      "glyph": "decision"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "title": "Evaluate possible Kubernetes alternatives"
+      },
+      "glyph": "decision"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "binding": {
+          "path": "fixture.unfamiliar"
+        }
+      },
+      "glyph": "file"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "decision",
+        "subject": "unrecognized"
+      },
+      "glyph": "decision"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "review",
+        "subject": "selection"
+      },
+      "glyph": "selection"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "review",
+        "subject": "unrecognized"
+      },
+      "glyph": "review"
+    },
+    {
+      "input": {
+        "lens": "decisions",
+        "kind": "reference",
+        "content_available": false
+      },
+      "glyph": "reference"
+    }
+  ],
+  "journey": [
+    {
+      "do": "open_selection_example_before_replay",
+      "tip": "78edf1df9794e55b68aa1af98cd728102300859c"
+    },
+    {
+      "do": "switch_to_compute_then_search",
+      "query": "9bf75d5",
+      "expect": "commit:9bf75d543485f1778362fedf27faf245146da531"
+    },
+    {
+      "do": "collapse_file_group_and_scroll",
+      "remember": [
+        "document_anchor",
+        "expanded_files",
+        "camera",
+        "comparison_parent"
+      ]
+    },
+    {
+      "do": "read_review",
+      "expect": "review:6020488479"
+    },
+    {
+      "do": "inspect_proposal_change",
+      "expect": "commit:13fc52572759aafc5a72c85d5e2a9a10371d26e8"
+    },
+    {
+      "do": "back_twice",
+      "expect": "commit:9bf75d543485f1778362fedf27faf245146da531",
+      "restore": true
+    },
+    {
+      "do": "replay_new_head",
+      "tip": "d5b6a7f1ec4610dd58ee71a199581eed3ac5ada0",
+      "expect": "commit:9bf75d543485f1778362fedf27faf245146da531",
+      "restore": true
+    },
+    {
+      "do": "search",
+      "query": "Mac mini",
+      "expect": "machine:mac-mini"
+    },
+    {
+      "do": "back",
+      "expect": "commit:9bf75d543485f1778362fedf27faf245146da531",
+      "restore": true
+    }
+  ],
+  "invariants": [
+    "A search preview, an out-of-date index result or a stale diff response cannot replace a committed selection.",
+    "Scrolling Details never steps History. Scrubbing History updates the graph without opening Details.",
+    "A reference outside the current window is distinct from a missing parent, an empty diff and a restricted passage.",
+    "Expanding and collapsing preserves source IDs, true edge directions, parent order and the selected anchor.",
+    "No checkout, stage, commit, build dispatch, model request or remote artwork request occurs."
+  ]
+}

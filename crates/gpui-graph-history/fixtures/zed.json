@@ -1,0 +1,2449 @@
+{
+  "format": "gpui-graph.zed.v1",
+  "repository": "zed-industries/zed",
+  "oid_format": "sha1",
+  "date": "2026-12-30",
+  "coverage": "Four independent public history windows. Unlisted parents are outside each window. A missing comparisons field means unavailable. No patches, private threads or live refs are bundled.",
+  "cases": [
+    {
+      "id": "selection",
+      "title": "Git graph selection",
+      "tip": "d5b6a7f1ec4610dd58ee71a199581eed3ac5ada0",
+      "focus": "9bf75d543485f1778362fedf27faf245146da531",
+      "commits": [
+        {
+          "oid": "b699054057010e445c419dcbd510dafa978ba13f",
+          "tree": "4ef21194a5ae039e802e558c9f9d81a9e0a877e2",
+          "parents": [
+            "9935ef714a27c00b1ae176b8bfdd896ece2867f0"
+          ],
+          "login": "bennetbo",
+          "committed_at": "2026-11-23T10:04:44Z",
+          "authored_at": "2026-11-23T10:04:44Z",
+          "git_subject": "Preserve OpenAI-compatible chat completion errors (#67246)",
+          "label": "Preserve OpenAI-compatible chat completion errors",
+          "author_display": "bennetbo",
+          "related_pr": 67246,
+          "comparisons": [
+            {
+              "parent": "9935ef714a27c00b1ae176b8bfdd896ece2867f0",
+              "paths": [
+                "crates/language_model_core/src/chat_completion.rs"
+              ],
+              "added": 12,
+              "deleted": 1
+            }
+          ]
+        },
+        {
+          "oid": "aee0381deea5ad12af534c8b57d80a55aec29437",
+          "tree": "dd6461bdbd7ba1de22d79af47535159d80d1ef8b",
+          "parents": [
+            "b699054057010e445c419dcbd510dafa978ba13f"
+          ],
+          "login": "tomhoule",
+          "committed_at": "2026-11-23T10:05:02Z",
+          "authored_at": "2026-11-23T10:05:02Z",
+          "git_subject": "copilot_chat: Offer the default model when none is marked for the picker (#67260)",
+          "label": "copilot_chat: Offer the default model when none is marked for the picker",
+          "author_display": "tomhoule",
+          "related_pr": 67260,
+          "comparisons": [
+            {
+              "parent": "b699054057010e445c419dcbd510dafa978ba13f",
+              "paths": [
+                "crates/copilot_chat/src/copilot_chat.rs"
+              ],
+              "added": 80,
+              "deleted": 7
+            }
+          ]
+        },
+        {
+          "oid": "11c07191f2834df175c17b44fe61c1fb7b103d95",
+          "tree": "e9b4d98edc8adaf2cf1ac72fb5c2409e4ad02dce",
+          "parents": [
+            "aee0381deea5ad12af534c8b57d80a55aec29437"
+          ],
+          "login": "gaauwe",
+          "committed_at": "2026-11-23T10:12:25Z",
+          "authored_at": "2026-11-23T10:12:25Z",
+          "git_subject": "gpui_web: Fix keyboard occlusion and refocus on iOS (#67259)",
+          "label": "gpui_web: Fix keyboard occlusion and refocus on iOS",
+          "author_display": "gaauwe",
+          "related_pr": 67259,
+          "comparisons": [
+            {
+              "parent": "aee0381deea5ad12af534c8b57d80a55aec29437",
+              "paths": [
+                "crates/gpui_web/src/events.rs",
+                "crates/gpui_web/src/viewport.rs",
+                "crates/gpui_web/src/window.rs"
+              ],
+              "added": 182,
+              "deleted": 39
+            }
+          ]
+        },
+        {
+          "oid": "d3bba51492c0d68d92de388204f6e257fd2b0740",
+          "tree": "b747f0f15aba5541fe43e5c51790435b3d82b53b",
+          "parents": [
+            "11c07191f2834df175c17b44fe61c1fb7b103d95"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-11-23T10:27:18Z",
+          "authored_at": "2026-11-23T10:27:18Z",
+          "git_subject": "Update ACP SDK to 5.5.1 and align Zed with schema 1.21.2 (#67291)",
+          "label": "Update ACP SDK to 5.5.1 and align Zed with schema 1.21.2",
+          "author_display": "benbrandt",
+          "related_pr": 67291,
+          "comparisons": [
+            {
+              "parent": "11c07191f2834df175c17b44fe61c1fb7b103d95",
+              "paths": [
+                "Cargo.lock",
+                "Cargo.toml",
+                "crates/acp_thread/src/acp_thread.rs",
+                "crates/acp_thread/src/compaction.rs",
+                "crates/acp_thread/src/config_options.rs",
+                "crates/acp_thread/src/content.rs",
+                "crates/acp_thread/src/elicitation.rs",
+                "crates/agent/src/agent.rs",
+                "crates/agent/src/tests/mod.rs",
+                "crates/agent/src/tools/ask_user_tool.rs",
+                "crates/agent_servers/src/acp.rs",
+                "crates/agent_servers/src/acp/v1.rs",
+                "crates/agent_servers/src/acp/v2.rs",
+                "crates/agent_ui/src/config_options.rs",
+                "crates/agent_ui/src/conversation_view.rs",
+                "crates/agent_ui/src/conversation_view/elicitation.rs",
+                "crates/agent_ui/src/conversation_view/subagent_card.rs",
+                "crates/agent_ui/src/conversation_view/thread_view.rs",
+                "crates/sidebar/src/sidebar_tests.rs"
+              ],
+              "added": 837,
+              "deleted": 362
+            }
+          ]
+        },
+        {
+          "oid": "2fc98e1e9b5b0fef381101f0fad2c811647c3e89",
+          "tree": "479498cc1872a802089e10135c06aed61d41c61b",
+          "parents": [
+            "d3bba51492c0d68d92de388204f6e257fd2b0740"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-11-23T10:27:19Z",
+          "authored_at": "2026-11-23T10:27:19Z",
+          "git_subject": "agent_ui: Render ACP v2 descriptions as Markdown (#67306)",
+          "label": "agent_ui: Render ACP v2 descriptions as Markdown",
+          "author_display": "benbrandt",
+          "related_pr": 67306,
+          "comparisons": [
+            {
+              "parent": "d3bba51492c0d68d92de388204f6e257fd2b0740",
+              "paths": [
+                "crates/acp_thread/src/connection.rs",
+                "crates/agent_servers/src/acp.rs",
+                "crates/agent_servers/src/acp/v1.rs",
+                "crates/agent_servers/src/acp/v2.rs",
+                "crates/agent_ui/src/completion_provider.rs",
+                "crates/agent_ui/src/config_options.rs",
+                "crates/agent_ui/src/conversation_view.rs",
+                "crates/agent_ui/src/conversation_view/thread_view.rs",
+                "crates/agent_ui/src/message_editor.rs",
+                "crates/agent_ui/src/ui.rs",
+                "crates/editor/src/code_context_menus.rs",
+                "crates/markdown/src/markdown.rs",
+                "crates/project/src/lsp_store.rs"
+              ],
+              "added": 367,
+              "deleted": 42
+            }
+          ]
+        },
+        {
+          "oid": "d551a5fd50ebb12188b2b168423a0832b4d56ac6",
+          "tree": "89adfca87f5ee0e86ae777a7e5164972215afa44",
+          "parents": [
+            "2fc98e1e9b5b0fef381101f0fad2c811647c3e89"
+          ],
+          "login": "0froq",
+          "committed_at": "2026-11-23T10:56:34Z",
+          "authored_at": "2026-11-23T10:56:34Z",
+          "git_subject": "Fix hashing of signed zero in Pixels, RenderGlyphParams and DocumentColor (#67346)",
+          "label": "Fix hashing of signed zero in Pixels, RenderGlyphParams and DocumentColor",
+          "author_display": "0froq",
+          "related_pr": 67346,
+          "comparisons": [
+            {
+              "parent": "2fc98e1e9b5b0fef381101f0fad2c811647c3e89",
+              "paths": [
+                "crates/gpui/src/geometry.rs",
+                "crates/gpui/src/text_system.rs",
+                "crates/gpui/src/text_system/line_layout.rs",
+                "crates/gpui/tests/eq_hash.rs",
+                "crates/gpui_util/src/lib.rs",
+                "crates/project/src/project.rs"
+              ],
+              "added": 120,
+              "deleted": 9
+            }
+          ]
+        },
+        {
+          "oid": "9bf75d543485f1778362fedf27faf245146da531",
+          "tree": "68f12eb450d7c73dfce12db9e6de6938e5195906",
+          "parents": [
+            "d551a5fd50ebb12188b2b168423a0832b4d56ac6"
+          ],
+          "login": "Jason-Shen2",
+          "committed_at": "2026-11-23T11:04:40Z",
+          "authored_at": "2026-11-23T11:04:40Z",
+          "git_subject": "git_ui: Preserve selected commit across graph refreshes (#63322)",
+          "label": "git_ui: Preserve selected commit across graph refreshes",
+          "author_display": "Jason-Shen2",
+          "related_pr": 63322,
+          "comparisons": [
+            {
+              "parent": "d551a5fd50ebb12188b2b168423a0832b4d56ac6",
+              "paths": [
+                "crates/git_ui/src/git_graph.rs"
+              ],
+              "added": 365,
+              "deleted": 36
+            }
+          ]
+        },
+        {
+          "oid": "b77f61f3e39776e91b8bd723d73a5db19ea0b796",
+          "tree": "f4a01560ee8ec2f6788845b0e1818599ee55cc99",
+          "parents": [
+            "9bf75d543485f1778362fedf27faf245146da531"
+          ],
+          "login": "ptweezy",
+          "committed_at": "2026-11-23T11:19:51Z",
+          "authored_at": "2026-11-23T11:19:51Z",
+          "git_subject": "icons: Remove unused icons (#67229)",
+          "label": "icons: Remove unused icons",
+          "author_display": "ptweezy",
+          "related_pr": 67229,
+          "comparisons": [
+            {
+              "parent": "9bf75d543485f1778362fedf27faf245146da531",
+              "paths": [
+                "assets/icons/attach.svg",
+                "assets/icons/book_copy.svg",
+                "assets/icons/database_zap.svg",
+                "assets/icons/indicator.svg",
+                "assets/icons/text_snippet.svg",
+                "assets/icons/tool_copy.svg",
+                "assets/icons/tool_notification.svg",
+                "assets/icons/triangle_right.svg",
+                "crates/icons/src/icons.rs"
+              ],
+              "added": 0,
+              "deleted": 28
+            }
+          ]
+        },
+        {
+          "oid": "9d1a1bf541baa812f83f6a23fe38c7e9c9228ab2",
+          "tree": "111f378cc49210ddd0ffc803da825829bcc94b66",
+          "parents": [
+            "b77f61f3e39776e91b8bd723d73a5db19ea0b796"
+          ],
+          "login": "ptweezy",
+          "committed_at": "2026-11-23T11:25:22Z",
+          "authored_at": "2026-11-23T11:25:22Z",
+          "git_subject": "dev_container: Run initializeCommand when restarting a container (#67315)",
+          "label": "dev_container: Run initializeCommand when restarting a container",
+          "author_display": "ptweezy",
+          "related_pr": 67315,
+          "comparisons": [
+            {
+              "parent": "b77f61f3e39776e91b8bd723d73a5db19ea0b796",
+              "paths": [
+                "crates/dev_container/src/devcontainer_manifest.rs"
+              ],
+              "added": 16,
+              "deleted": 0
+            }
+          ]
+        },
+        {
+          "oid": "78edf1df9794e55b68aa1af98cd728102300859c",
+          "tree": "0ce423fcb4025497980626c63b32619d47f49ab9",
+          "parents": [
+            "9d1a1bf541baa812f83f6a23fe38c7e9c9228ab2"
+          ],
+          "login": "ptweezy",
+          "committed_at": "2026-11-23T11:26:14Z",
+          "authored_at": "2026-11-23T11:26:14Z",
+          "git_subject": "agent_ui: Search threads by their displayed title (#67317)",
+          "label": "agent_ui: Search threads by their displayed title",
+          "author_display": "ptweezy",
+          "related_pr": 67317,
+          "comparisons": [
+            {
+              "parent": "9d1a1bf541baa812f83f6a23fe38c7e9c9228ab2",
+              "paths": [
+                "crates/agent_ui/src/threads_archive_view.rs"
+              ],
+              "added": 44,
+              "deleted": 12
+            }
+          ]
+        },
+        {
+          "oid": "d5b6a7f1ec4610dd58ee71a199581eed3ac5ada0",
+          "tree": "69da28531e6f7965cd4b17c4ea1c02f6f971655a",
+          "parents": [
+            "78edf1df9794e55b68aa1af98cd728102300859c"
+          ],
+          "login": "ptweezy",
+          "committed_at": "2026-11-23T11:26:27Z",
+          "authored_at": "2026-11-23T11:26:27Z",
+          "git_subject": "git_ui: Match git graph selection colors (#67320)",
+          "label": "git_ui: Match git graph selection colors",
+          "author_display": "ptweezy",
+          "related_pr": 67320,
+          "comparisons": [
+            {
+              "parent": "78edf1df9794e55b68aa1af98cd728102300859c",
+              "paths": [
+                "crates/git_ui/src/git_graph.rs"
+              ],
+              "added": 59,
+              "deleted": 2
+            }
+          ]
+        },
+        {
+          "oid": "ace29327fe73808b86254e4861af0f1df10d9b9e",
+          "tree": "330b4ab45ac4659805959e417f39abe140a52cd6",
+          "parents": [
+            "b699054057010e445c419dcbd510dafa978ba13f"
+          ],
+          "login": "Jason-Shen2",
+          "committed_at": "2026-11-23T10:09:40Z",
+          "authored_at": "2026-08-27T16:22:37Z",
+          "git_subject": "Preserve Git graph selection across refreshes",
+          "label": "Preserve Git graph selection across refreshes",
+          "author_display": "Jason-Shen2",
+          "related_pr": 63322,
+          "comparisons": [
+            {
+              "parent": "b699054057010e445c419dcbd510dafa978ba13f",
+              "paths": [
+                "crates/git_ui/src/git_graph.rs"
+              ],
+              "added": 234,
+              "deleted": 5
+            }
+          ]
+        },
+        {
+          "oid": "13fc52572759aafc5a72c85d5e2a9a10371d26e8",
+          "tree": "a0e0b38e84d385953a63cfa7a66c9ea92ab7fd3e",
+          "parents": [
+            "ace29327fe73808b86254e4861af0f1df10d9b9e"
+          ],
+          "login": "smitbarmase",
+          "committed_at": "2026-11-23T10:20:23Z",
+          "authored_at": "2026-11-23T10:20:23Z",
+          "git_subject": "keep commit details across graph reloads and cover tag refreshes",
+          "label": "keep commit details across graph reloads and cover tag refreshes",
+          "author_display": "smitbarmase",
+          "related_pr": 63322,
+          "comparisons": [
+            {
+              "parent": "ace29327fe73808b86254e4861af0f1df10d9b9e",
+              "paths": [
+                "crates/git_ui/src/git_graph.rs"
+              ],
+              "added": 140,
+              "deleted": 49
+            }
+          ]
+        },
+        {
+          "oid": "bf8152b92378b69f35d541309de7635dbde65661",
+          "tree": "22aa19280227edaba4faf45ff6b4a6bcec6399ef",
+          "parents": [
+            "13fc52572759aafc5a72c85d5e2a9a10371d26e8"
+          ],
+          "login": "smitbarmase",
+          "committed_at": "2026-11-23T10:46:25Z",
+          "authored_at": "2026-11-23T10:46:25Z",
+          "git_subject": "split git graph selection tests into scenarios with shared helpers",
+          "label": "split git graph selection tests into scenarios with shared helpers",
+          "author_display": "smitbarmase",
+          "related_pr": 63322,
+          "comparisons": [
+            {
+              "parent": "13fc52572759aafc5a72c85d5e2a9a10371d26e8",
+              "paths": [
+                "crates/git_ui/src/git_graph.rs"
+              ],
+              "added": 210,
+              "deleted": 201
+            }
+          ]
+        }
+      ],
+      "topic": {
+        "label": "PR #63322",
+        "tip": "bf8152b92378b69f35d541309de7635dbde65661",
+        "base_in_sample": "b699054057010e445c419dcbd510dafa978ba13f",
+        "result": "9bf75d543485f1778362fedf27faf245146da531"
+      },
+      "replay": {
+        "tip_before": "78edf1df9794e55b68aa1af98cd728102300859c",
+        "tip_after": "d5b6a7f1ec4610dd58ee71a199581eed3ac5ada0",
+        "retain": "9bf75d543485f1778362fedf27faf245146da531"
+      },
+      "evidence": [
+        {
+          "id": "issue:61299",
+          "kind": "issue",
+          "label": "Selection slips",
+          "subject": "selection",
+          "status": "reported",
+          "summary": "The highlight moves to a new HEAD while Details keeps showing the previous commit.",
+          "at": "2026-07-19T15:28:08Z",
+          "source": "https://github.com/zed-industries/zed/issues/61299",
+          "author": "thegalexc",
+          "at_kind": "reported"
+        },
+        {
+          "id": "pr:61666",
+          "kind": "proposal",
+          "label": "Reuse the SHA",
+          "subject": "selection",
+          "status": "closed",
+          "summary": "The proposal restores selection by SHA. The closing comment cites inactivity after a request for a video. No technical verdict is recorded.",
+          "at": "2026-07-26T05:14:59Z",
+          "source": "https://github.com/zed-industries/zed/pull/61666",
+          "at_kind": "opened",
+          "opened_at": "2026-07-26T05:14:59Z",
+          "author": "apoorva-01",
+          "closed_at": "2026-08-19T13:34:15Z",
+          "merged_at": null,
+          "closure": {
+            "pr": 61666,
+            "date": "2026-08-19T13:34:15Z",
+            "actor": "SomeoneToIgnore",
+            "url": "https://github.com/zed-industries/zed/pull/61666#issuecomment-5342886901"
+          }
+        },
+        {
+          "id": "pr:63322",
+          "kind": "proposal",
+          "label": "Follow the commit",
+          "subject": "selection",
+          "status": "merged",
+          "summary": "Keep the selected commit across graph refreshes. Resolve the original SHA at its new row unless a newer selection takes priority.",
+          "at": "2026-08-27T16:33:15Z",
+          "source": "https://github.com/zed-industries/zed/pull/63322",
+          "at_kind": "opened",
+          "opened_at": "2026-08-27T16:33:15Z",
+          "author": "Jason-Shen2",
+          "closed_at": "2026-11-23T11:12:09Z",
+          "merged_at": "2026-11-23T11:12:09Z",
+          "commit": "9bf75d543485f1778362fedf27faf245146da531"
+        },
+        {
+          "id": "pr:67263",
+          "kind": "proposal",
+          "label": "Group the details",
+          "subject": "selection",
+          "status": "closed",
+          "summary": "This proposal ties detail state to the selected SHA. The maintainer closed it because #63322 was already ready to land.",
+          "at": "2026-11-20T17:39:41Z",
+          "source": "https://github.com/zed-industries/zed/pull/67263",
+          "at_kind": "opened",
+          "opened_at": "2026-11-20T17:39:41Z",
+          "author": "aakashbapna",
+          "closed_at": "2026-11-23T11:02:34Z",
+          "merged_at": null,
+          "closure": {
+            "pr": 67263,
+            "date": "2026-11-23T11:02:34Z",
+            "actor": "smitbarmase",
+            "url": "https://github.com/zed-industries/zed/pull/67263#issuecomment-7098936506"
+          }
+        },
+        {
+          "id": "review:6020488479",
+          "kind": "review",
+          "label": "Keep the scroll",
+          "subject": "selection",
+          "status": "approved",
+          "summary": "Keep the loaded commit details, expanded folders and scroll position when the selected SHA survives a refresh.",
+          "at": "2026-11-23T11:01:15Z",
+          "source": "https://github.com/zed-industries/zed/pull/63322#pullrequestreview-6020488479",
+          "author": "smitbarmase",
+          "at_kind": "reviewed",
+          "reviewed_tip": "bf8152b92378b69f35d541309de7635dbde65661",
+          "excerpt": "so it doesn't lose its scroll and expanded folders on every fetch.",
+          "passage": "code:selected-sha"
+        },
+        {
+          "id": "result:63322",
+          "kind": "outcome",
+          "label": "Selection stays put",
+          "subject": "selection",
+          "status": "landed",
+          "summary": "Three reviewed changes led to one commit on the main line. Its only Git parent is d551a5f.",
+          "at": "2026-11-23T11:04:40Z",
+          "source": "https://github.com/zed-industries/zed/commit/9bf75d543485f1778362fedf27faf245146da531",
+          "commit": "9bf75d543485f1778362fedf27faf245146da531",
+          "at_kind": "committed",
+          "passage": "code:selected-sha"
+        }
+      ],
+      "links": [
+        {
+          "source_id": "pr:61666",
+          "relation": "addresses",
+          "target_id": "issue:61299",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/61666"
+        },
+        {
+          "source_id": "pr:63322",
+          "relation": "addresses",
+          "target_id": "issue:61299",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/63322"
+        },
+        {
+          "source_id": "pr:67263",
+          "relation": "addresses",
+          "target_id": "issue:61299",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/67263"
+        },
+        {
+          "source_id": "pr:67263",
+          "relation": "closed_in_favor_of",
+          "target_id": "pr:63322",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/67263#issuecomment-7098936506"
+        },
+        {
+          "source_id": "review:6020488479",
+          "relation": "reviews",
+          "target_id": "pr:63322",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/63322#pullrequestreview-6020488479"
+        },
+        {
+          "source_id": "review:6020488479",
+          "relation": "reviews_tip",
+          "target_id": "commit:bf8152b92378b69f35d541309de7635dbde65661",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/63322#pullrequestreview-6020488479"
+        },
+        {
+          "source_id": "review:6020488479",
+          "relation": "discusses",
+          "target_id": "commit:13fc52572759aafc5a72c85d5e2a9a10371d26e8",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/63322#pullrequestreview-6020488479"
+        },
+        {
+          "source_id": "pr:63322",
+          "relation": "landed_as",
+          "target_id": "result:63322",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/63322"
+        },
+        {
+          "source_id": "result:63322",
+          "relation": "identifies",
+          "target_id": "commit:9bf75d543485f1778362fedf27faf245146da531",
+          "evidence_url": "https://github.com/zed-industries/zed/commit/9bf75d543485f1778362fedf27faf245146da531"
+        },
+        {
+          "source_id": "commit:13fc52572759aafc5a72c85d5e2a9a10371d26e8",
+          "relation": "implements",
+          "target_id": "code:selected-sha",
+          "evidence_url": "https://github.com/zed-industries/zed/commit/13fc52572759aafc5a72c85d5e2a9a10371d26e8"
+        },
+        {
+          "source_id": "review:6020488479",
+          "relation": "explains",
+          "target_id": "code:selected-sha",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/63322#pullrequestreview-6020488479"
+        },
+        {
+          "source_id": "code:selected-sha",
+          "relation": "located_in",
+          "target_id": "commit:9bf75d543485f1778362fedf27faf245146da531",
+          "evidence_url": "https://github.com/zed-industries/zed/blob/9bf75d543485f1778362fedf27faf245146da531/crates/git_ui/src/git_graph.rs#L2412-L2423"
+        }
+      ]
+    },
+    {
+      "id": "receipts",
+      "title": "Agent receipts",
+      "tip": "d67bbfda3c010bce64a5a9a1bb7977ef2423fd03",
+      "focus": "d67bbfda3c010bce64a5a9a1bb7977ef2423fd03",
+      "commits": [
+        {
+          "oid": "725573ec14a2e918bf07ca05a2b271728b3ca537",
+          "tree": "c20a7dfcdf0c834541e6a89289d5bd0f92745d77",
+          "parents": [
+            "f929b3f7ce00017c8e1cb3bcf015eb331b265410"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-12T16:04:28Z",
+          "authored_at": "2026-10-12T16:04:28Z",
+          "git_subject": "agent: Release native command work with its session (#65502)",
+          "label": "agent: Release native command work with its session",
+          "author_display": "benbrandt",
+          "related_pr": 65502,
+          "comparisons": [
+            {
+              "parent": "f929b3f7ce00017c8e1cb3bcf015eb331b265410",
+              "paths": [
+                "crates/agent/src/agent.rs"
+              ],
+              "added": 82,
+              "deleted": 22
+            }
+          ]
+        },
+        {
+          "oid": "c66312b200d113694fca08c1d468669028a09a0e",
+          "tree": "414ee153631721ff15969d9976285a238eb696c4",
+          "parents": [
+            "725573ec14a2e918bf07ca05a2b271728b3ca537"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-12T16:20:24Z",
+          "authored_at": "2026-10-12T16:20:24Z",
+          "git_subject": "agent: Prepare shared receipt lifecycle support (#65504)",
+          "label": "agent: Prepare shared receipt lifecycle support",
+          "author_display": "benbrandt",
+          "related_pr": 65504,
+          "comparisons": [
+            {
+              "parent": "725573ec14a2e918bf07ca05a2b271728b3ca537",
+              "paths": [
+                "crates/acp_thread/src/acp_thread.rs",
+                "crates/acp_thread/src/connection.rs",
+                "crates/acp_thread/src/submission.rs",
+                "crates/agent_ui/src/conversation_view.rs",
+                "crates/agent_ui/src/conversation_view/thread_view.rs"
+              ],
+              "added": 966,
+              "deleted": 126
+            }
+          ]
+        },
+        {
+          "oid": "ff52936d53b3e4c511154555f7b5631b54d704f6",
+          "tree": "7c7971375ca7d1309a387a7e061dce1205eb814b",
+          "parents": [
+            "c66312b200d113694fca08c1d468669028a09a0e"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-12T20:19:21Z",
+          "authored_at": "2026-10-12T20:19:21Z",
+          "git_subject": "agent: Decouple process output from ACP v1 (#65518)",
+          "label": "agent: Decouple process output from ACP v1",
+          "author_display": "benbrandt",
+          "related_pr": 65518
+        },
+        {
+          "oid": "dd85cf3677568b492c6a573355a626a1acafc0f4",
+          "tree": "a0d38de728e9c34569fda248eaf5a412d5f97c05",
+          "parents": [
+            "ff52936d53b3e4c511154555f7b5631b54d704f6"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-12T20:19:39Z",
+          "authored_at": "2026-10-12T20:19:39Z",
+          "git_subject": "acp_thread: Use v2 metadata spelling in shared APIs (#65521)",
+          "label": "acp_thread: Use v2 metadata spelling in shared APIs",
+          "author_display": "benbrandt",
+          "related_pr": 65521
+        },
+        {
+          "oid": "735bc10fd0f48d232ed72c5ad3cb460ddd7bfe24",
+          "tree": "92c94262bacd329ca61ffc4a72825df61408e29d",
+          "parents": [
+            "dd85cf3677568b492c6a573355a626a1acafc0f4"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-12T21:02:32Z",
+          "authored_at": "2026-10-12T21:02:32Z",
+          "git_subject": "agent: Use pairs for local terminal environments (#65519)",
+          "label": "agent: Use pairs for local terminal environments",
+          "author_display": "benbrandt",
+          "related_pr": 65519
+        },
+        {
+          "oid": "10644801ad606dd7631ef4c16196b0a9a4c0d8b0",
+          "tree": "1eef9d1e564d6429bf39fd8c9d0794f28ff129f8",
+          "parents": [
+            "735bc10fd0f48d232ed72c5ad3cb460ddd7bfe24"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-12T21:04:58Z",
+          "authored_at": "2026-10-12T21:04:58Z",
+          "git_subject": "agent: Use config values for modes and defaults (#65520)",
+          "label": "agent: Use config values for modes and defaults",
+          "author_display": "benbrandt",
+          "related_pr": 65520
+        },
+        {
+          "oid": "26363aabdb31a0c016728634202e1ad5067033aa",
+          "tree": "cb47c0b0bb611431eeb808e5371a7da55d671bd3",
+          "parents": [
+            "10644801ad606dd7631ef4c16196b0a9a4c0d8b0"
+          ],
+          "login": "maxbrunsfeld",
+          "committed_at": "2026-10-12T22:39:18Z",
+          "authored_at": "2026-10-12T22:39:18Z",
+          "git_subject": "extension_suggest: License under Apache 2.0 (#65526)",
+          "label": "extension_suggest: License under Apache 2.0",
+          "author_display": "maxbrunsfeld",
+          "related_pr": 65526
+        },
+        {
+          "oid": "8d541bcc9bddf9c6e1b1d07e4be9e8c798cc838c",
+          "tree": "b4db3bfcf8340c0c6a0af3ff523baa65d51e6c30",
+          "parents": [
+            "26363aabdb31a0c016728634202e1ad5067033aa"
+          ],
+          "login": "gusmcgee",
+          "committed_at": "2026-10-13T10:34:19Z",
+          "authored_at": "2026-10-13T10:34:19Z",
+          "git_subject": "Fix broken links and stale content in docs (#65490)",
+          "label": "Fix broken links and stale content in docs",
+          "author_display": "gusmcgee",
+          "related_pr": 65490
+        },
+        {
+          "oid": "8231a43e4591990e332f5e49485ac5775141aebd",
+          "tree": "63577578f7d6de150036981d3d59521997ecc349",
+          "parents": [
+            "8d541bcc9bddf9c6e1b1d07e4be9e8c798cc838c"
+          ],
+          "login": "osiewicz",
+          "committed_at": "2026-10-13T11:03:32Z",
+          "authored_at": "2026-10-13T11:03:32Z",
+          "git_subject": "tab_switcher: Adjust mouse hover behaviour (#65546)",
+          "label": "tab_switcher: Adjust mouse hover behaviour",
+          "author_display": "osiewicz",
+          "related_pr": 65546
+        },
+        {
+          "oid": "ef376006f32728b15e6a67706a04849cb781c812",
+          "tree": "5a9ecfaffdcb53ddd6beffc86bb582d984b37d81",
+          "parents": [
+            "8231a43e4591990e332f5e49485ac5775141aebd"
+          ],
+          "login": "sebascadpi",
+          "committed_at": "2026-10-13T12:01:51Z",
+          "authored_at": "2026-10-13T12:01:51Z",
+          "git_subject": "tab_switcher: Add setting to disable file preview (#56235)",
+          "label": "tab_switcher: Add setting to disable file preview",
+          "author_display": "sebascadpi",
+          "related_pr": 56235
+        },
+        {
+          "oid": "1773013397f86d8d23fc02ca4fc776e0d1385b4d",
+          "tree": "cef9879e1bb222a6d014a0ef1d6f231420db682c",
+          "parents": [
+            "ef376006f32728b15e6a67706a04849cb781c812"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-13T12:42:30Z",
+          "authored_at": "2026-10-13T12:42:30Z",
+          "git_subject": "agent: Normalize protocol errors without losing details (#65523)",
+          "label": "agent: Normalize protocol errors without losing details",
+          "author_display": "benbrandt",
+          "related_pr": 65523
+        },
+        {
+          "oid": "db1de83a2c7fb29a5bac5de41571feb2fd501f13",
+          "tree": "f24f503c86fbbe8a9ea5371173c5930945e7fc71",
+          "parents": [
+            "1773013397f86d8d23fc02ca4fc776e0d1385b4d"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-13T12:44:31Z",
+          "authored_at": "2026-10-13T12:44:31Z",
+          "git_subject": "acp_thread: Scope message IDs by message kind (#65535)",
+          "label": "acp_thread: Scope message IDs by message kind",
+          "author_display": "benbrandt",
+          "related_pr": 65535
+        },
+        {
+          "oid": "745c322dabbc2f085b5082fc60725b0d7c733df6",
+          "tree": "783c9cc3a665056ce6d0b3958c8868657c7f8259",
+          "parents": [
+            "db1de83a2c7fb29a5bac5de41571feb2fd501f13"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-13T12:44:32Z",
+          "authored_at": "2026-10-13T12:44:32Z",
+          "git_subject": "agent_servers: Route v2 message updates into shared threads (#65536)",
+          "label": "agent_servers: Route v2 message updates into shared threads",
+          "author_display": "benbrandt",
+          "related_pr": 65536
+        },
+        {
+          "oid": "b35ff6b252a0194f4de52143f419cdddf9413983",
+          "tree": "ff7c639e6a7971fd380fde9addc373971c1f4335",
+          "parents": [
+            "745c322dabbc2f085b5082fc60725b0d7c733df6"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-13T12:44:33Z",
+          "authored_at": "2026-10-13T12:44:33Z",
+          "git_subject": "agent_servers: Route v2 tools and plans into shared state (#65541)",
+          "label": "agent_servers: Route v2 tools and plans into shared state",
+          "author_display": "benbrandt",
+          "related_pr": 65541
+        },
+        {
+          "oid": "60b0983f189fb183ba3c95f44e0a7ae6aba8c640",
+          "tree": "0e6e3919b70fc3cb43804994ed31ac3780682b7b",
+          "parents": [
+            "b35ff6b252a0194f4de52143f419cdddf9413983"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-13T12:44:34Z",
+          "authored_at": "2026-10-13T12:44:34Z",
+          "git_subject": "agent_servers: Bind v2 terminals to common session ingress  (#65543)",
+          "label": "agent_servers: Bind v2 terminals to common session ingress",
+          "author_display": "benbrandt",
+          "related_pr": 65543
+        },
+        {
+          "oid": "cb13b37a6d80d034119888b534aa0d9067fb5aee",
+          "tree": "5646a362511bf77a292b1c09aff805ab2486d0a1",
+          "parents": [
+            "60b0983f189fb183ba3c95f44e0a7ae6aba8c640"
+          ],
+          "login": "skmanoj322",
+          "committed_at": "2026-10-13T13:15:34Z",
+          "authored_at": "2026-10-13T13:15:34Z",
+          "git_subject": "project_panel: Add SVG preview context menu item (#65539)",
+          "label": "project_panel: Add SVG preview context menu item",
+          "author_display": "skmanoj322",
+          "related_pr": 65539
+        },
+        {
+          "oid": "1de16662ee0d704285c524a7753f0f8858e86abf",
+          "tree": "ae5b8076e740576be841f352290375e46748c53c",
+          "parents": [
+            "cb13b37a6d80d034119888b534aa0d9067fb5aee"
+          ],
+          "login": "SomeoneToIgnore",
+          "committed_at": "2026-10-13T14:09:05Z",
+          "authored_at": "2026-10-13T14:09:05Z",
+          "git_subject": "Fix cpal-related issue on Windows (#65550)",
+          "label": "Fix cpal-related issue on Windows",
+          "author_display": "SomeoneToIgnore",
+          "related_pr": 65550
+        },
+        {
+          "oid": "3ec36860d2c9d34916658d47b6c22f8539b5f86d",
+          "tree": "2f7bdb4f81f3757afd8f63bf1886b77ec5bd0708",
+          "parents": [
+            "1de16662ee0d704285c524a7753f0f8858e86abf"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-13T14:48:45Z",
+          "authored_at": "2026-10-13T14:48:45Z",
+          "git_subject": "agent_servers: Route v2 session info and command updates (#65552)",
+          "label": "agent_servers: Route v2 session info and command updates",
+          "author_display": "benbrandt",
+          "related_pr": 65552
+        },
+        {
+          "oid": "d3267a39ff900f114711c26720c7cbf12c41f204",
+          "tree": "04de25d8348be678d86ea70a0f29a656c18364f7",
+          "parents": [
+            "3ec36860d2c9d34916658d47b6c22f8539b5f86d"
+          ],
+          "login": "chrisdrackett",
+          "committed_at": "2026-10-13T15:07:06Z",
+          "authored_at": "2026-10-13T15:07:06Z",
+          "git_subject": "agent_ui: Fix agent terminal scrollbar placement and radius (#65358)",
+          "label": "agent_ui: Fix agent terminal scrollbar placement and radius",
+          "author_display": "chrisdrackett",
+          "related_pr": 65358
+        },
+        {
+          "oid": "05d5e10362e860e0cc2f472f93bf0de9287a2ec9",
+          "tree": "28dd06bfad72924ba89d554194215fc6eb8e25fe",
+          "parents": [
+            "d3267a39ff900f114711c26720c7cbf12c41f204"
+          ],
+          "login": "porada",
+          "committed_at": "2026-10-13T15:28:45Z",
+          "authored_at": "2026-10-13T15:28:45Z",
+          "git_subject": "Document subagent model and reasoning effort (#65505)",
+          "label": "Document subagent model and reasoning effort",
+          "author_display": "porada",
+          "related_pr": 65505
+        },
+        {
+          "oid": "077458d9493d3fe17caeeea6bb8b078c48059d0c",
+          "tree": "b6726a0c44206acabf1cf293b19bc88fc05b84de",
+          "parents": [
+            "05d5e10362e860e0cc2f472f93bf0de9287a2ec9"
+          ],
+          "login": "osyvokon",
+          "committed_at": "2026-10-13T15:37:11Z",
+          "authored_at": "2026-10-13T15:37:11Z",
+          "git_subject": "anthropic: Add support for Sonnet and Haiku 5.5 (#65555)",
+          "label": "anthropic: Add support for Sonnet and Haiku 5.5",
+          "author_display": "osyvokon",
+          "related_pr": 65555
+        },
+        {
+          "oid": "a63db9fd901bedf1e0b52acfc1f60f30e5495449",
+          "tree": "8642c3141642440eceaed81ab97d038efbaecbbb",
+          "parents": [
+            "077458d9493d3fe17caeeea6bb8b078c48059d0c"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-13T16:18:06Z",
+          "authored_at": "2026-10-13T16:18:06Z",
+          "git_subject": "agent_servers: Route v2 notices and compaction updates (#65553)",
+          "label": "agent_servers: Route v2 notices and compaction updates",
+          "author_display": "benbrandt",
+          "related_pr": 65553
+        },
+        {
+          "oid": "36682547bea1c3d4fa60c08d341cf60081853941",
+          "tree": "56ab293ed5834aa9ff779c5ea69c87d4828a078f",
+          "parents": [
+            "a63db9fd901bedf1e0b52acfc1f60f30e5495449"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-13T16:57:47Z",
+          "authored_at": "2026-10-13T16:57:47Z",
+          "git_subject": "agent_servers: Route v2 configuration and usage updates (#65556)",
+          "label": "agent_servers: Route v2 configuration and usage updates",
+          "author_display": "benbrandt",
+          "related_pr": 65556
+        },
+        {
+          "oid": "18787a9a080cf36b83dd342b0fe3c103371fa348",
+          "tree": "7a0fd9ea4fab74d298934bf847255b1c7fab321c",
+          "parents": [
+            "36682547bea1c3d4fa60c08d341cf60081853941"
+          ],
+          "login": "SGumbles",
+          "committed_at": "2026-10-13T23:07:07Z",
+          "authored_at": "2026-10-13T23:07:07Z",
+          "git_subject": "Add llvm to Arch dependencies in script/linux (#65462)",
+          "label": "Add llvm to Arch dependencies in script/linux",
+          "author_display": "SGumbles",
+          "related_pr": 65462
+        },
+        {
+          "oid": "76b8ab814f0d14568063b7231905f84e82d35194",
+          "tree": "71624dc068c358d9cc7a1f9626dd44a4f0c6a18e",
+          "parents": [
+            "18787a9a080cf36b83dd342b0fe3c103371fa348"
+          ],
+          "login": "LorenzoBiassio",
+          "committed_at": "2026-10-14T02:48:59Z",
+          "authored_at": "2026-10-14T02:48:59Z",
+          "git_subject": "google_ai: Add Gemini 4 Argon (#65565)",
+          "label": "google_ai: Add Gemini 4 Argon",
+          "author_display": "LorenzoBiassio",
+          "related_pr": 65565
+        },
+        {
+          "oid": "61c8c19fc8159579c182e03b8c4eb16dcd2c3480",
+          "tree": "5aed347d862b5049f4e399d3f5983e2594d89750",
+          "parents": [
+            "76b8ab814f0d14568063b7231905f84e82d35194"
+          ],
+          "login": "reflectronic",
+          "committed_at": "2026-10-14T05:37:30Z",
+          "authored_at": "2026-10-14T05:37:30Z",
+          "git_subject": "Load BYOK Gemini models from Google's model catalog (#65572)",
+          "label": "Load BYOK Gemini models from Google's model catalog",
+          "author_display": "reflectronic",
+          "related_pr": 65572
+        },
+        {
+          "oid": "bc98c8f042315b9cfcd21d5aa93eedfadc5dc597",
+          "tree": "7a4ee1ff1493df69eace764dec4e0dd2e9185765",
+          "parents": [
+            "61c8c19fc8159579c182e03b8c4eb16dcd2c3480"
+          ],
+          "login": "reflectronic",
+          "committed_at": "2026-10-14T06:24:36Z",
+          "authored_at": "2026-10-14T06:24:36Z",
+          "git_subject": "Fix Gemini requests failing after a tool returns an image (#65576)",
+          "label": "Fix Gemini requests failing after a tool returns an image",
+          "author_display": "reflectronic",
+          "related_pr": 65576
+        },
+        {
+          "oid": "e18de65b75901f8720ff9c9320bb013395de54e5",
+          "tree": "7ecde0f64396eefdc252f7079d7897b10eea18c8",
+          "parents": [
+            "bc98c8f042315b9cfcd21d5aa93eedfadc5dc597"
+          ],
+          "login": "xuanhieu2611",
+          "committed_at": "2026-10-14T07:39:47Z",
+          "authored_at": "2026-10-14T07:39:47Z",
+          "git_subject": "gpui: Composite translucent layers with source-over alpha (#65571)",
+          "label": "gpui: Composite translucent layers with source-over alpha",
+          "author_display": "xuanhieu2611",
+          "related_pr": 65571
+        },
+        {
+          "oid": "7dc397b61bf38dd93eec5a1f510becfbf40aec0c",
+          "tree": "955b6c98df57ab45529b6fb82bf09238502569f4",
+          "parents": [
+            "e18de65b75901f8720ff9c9320bb013395de54e5"
+          ],
+          "login": "sergio-u",
+          "committed_at": "2026-10-14T08:56:21Z",
+          "authored_at": "2026-10-14T08:56:21Z",
+          "git_subject": "remote_server: Use CreateProcess to spawn daemon on Windows (#55292)",
+          "label": "remote_server: Use CreateProcess to spawn daemon on Windows",
+          "author_display": "sergio-u",
+          "related_pr": 55292
+        },
+        {
+          "oid": "df134bf1ecdf00e4784ae6c1192368147fb19cd9",
+          "tree": "0d9f95b2074e5b8232375482f3acb23d4802b874",
+          "parents": [
+            "7dc397b61bf38dd93eec5a1f510becfbf40aec0c"
+          ],
+          "login": "smitbarmase",
+          "committed_at": "2026-10-14T09:12:13Z",
+          "authored_at": "2026-10-14T09:12:13Z",
+          "git_subject": "sidebar: Fix archive loop when a thread's worktree folder was deleted (#65578)",
+          "label": "sidebar: Fix archive loop when a thread's worktree folder was deleted",
+          "author_display": "smitbarmase",
+          "related_pr": 65578
+        },
+        {
+          "oid": "c403bc6af644cd0ab60c90045ac6dc3436218809",
+          "tree": "368cdad5e5b61169018b1e148a9b9ae4edb7a5d7",
+          "parents": [
+            "df134bf1ecdf00e4784ae6c1192368147fb19cd9"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-14T09:33:23Z",
+          "authored_at": "2026-10-14T09:33:23Z",
+          "git_subject": "agent_servers: Route v2 permission and elicitation requests (#65558)",
+          "label": "agent_servers: Route v2 permission and elicitation requests",
+          "author_display": "benbrandt",
+          "related_pr": 65558
+        },
+        {
+          "oid": "72e6f413aa615008341a5d7db98142e497e5bf96",
+          "tree": "c4a9ebffe8b3410a1b41df0f9cd3e42e92894e03",
+          "parents": [
+            "c403bc6af644cd0ab60c90045ac6dc3436218809"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-14T15:51:11Z",
+          "authored_at": "2026-10-14T15:51:11Z",
+          "git_subject": "Remove v1 coupling from ACP logs and application fixtures (#65560)",
+          "label": "Remove v1 coupling from ACP logs and application fixtures",
+          "author_display": "benbrandt",
+          "related_pr": 65560
+        },
+        {
+          "oid": "2b190da0f5d880f4a644de2e13bad6f79c5edf64",
+          "tree": "d45b918438790b5d2ed85f5d74dde1d237aba6e1",
+          "parents": [
+            "72e6f413aa615008341a5d7db98142e497e5bf96"
+          ],
+          "login": "zed-zippy[bot]",
+          "committed_at": "2026-10-14T16:07:00Z",
+          "authored_at": "2026-10-14T16:07:00Z",
+          "git_subject": "Bump Zed to v1.26.0 (#65593)",
+          "label": "Bump Zed to v1.26.0",
+          "author_display": "zed-zippy[bot]",
+          "related_pr": 65593
+        },
+        {
+          "oid": "b25dc09370229cef7e11673d1d60b5e5713465cd",
+          "tree": "ea5a8bddd979b3df63ba490775262a0bcebddedb",
+          "parents": [
+            "2b190da0f5d880f4a644de2e13bad6f79c5edf64"
+          ],
+          "login": "Huliiiiii",
+          "committed_at": "2026-10-14T16:08:57Z",
+          "authored_at": "2026-10-14T16:08:57Z",
+          "git_subject": "remote: Separate handshake and resync timeouts during remote reconnection (#65457)",
+          "label": "remote: Separate handshake and resync timeouts during remote reconnection",
+          "author_display": "Huliiiiii",
+          "related_pr": 65457
+        },
+        {
+          "oid": "2dcc4cc04d742aa7f78b39d414fcc511cd5474b7",
+          "tree": "30d8888ce942a3e631ecff4c51c02efdd9679bca",
+          "parents": [
+            "b25dc09370229cef7e11673d1d60b5e5713465cd"
+          ],
+          "login": "SomeoneToIgnore",
+          "committed_at": "2026-10-14T16:09:28Z",
+          "authored_at": "2026-10-14T16:09:28Z",
+          "git_subject": "Allow to restart stopped servers (#65387)",
+          "label": "Allow to restart stopped servers",
+          "author_display": "SomeoneToIgnore",
+          "related_pr": 65387
+        },
+        {
+          "oid": "a47f721832e5b6ecf977891c1b7c6aac1406723e",
+          "tree": "f52e28b57fbfc1956841c051dd891833a2bc4969",
+          "parents": [
+            "2dcc4cc04d742aa7f78b39d414fcc511cd5474b7"
+          ],
+          "login": "Anthony-Eid",
+          "committed_at": "2026-10-14T17:01:58Z",
+          "authored_at": "2026-10-14T17:01:58Z",
+          "git_subject": "gpui_ios: Add iOS platform backend (#63068)",
+          "label": "gpui_ios: Add iOS platform backend",
+          "author_display": "Anthony-Eid",
+          "related_pr": 63068
+        },
+        {
+          "oid": "e463c5ab74e016f6a16e02a8b21925b98643f9c7",
+          "tree": "7a1c0c6c9a68a70690d0a61ec4f7a6702179914b",
+          "parents": [
+            "a47f721832e5b6ecf977891c1b7c6aac1406723e"
+          ],
+          "login": "SomeoneToIgnore",
+          "committed_at": "2026-10-14T17:42:31Z",
+          "authored_at": "2026-10-14T17:42:31Z",
+          "git_subject": "Fix focus cleanup stalls during conversation restoration (#65177)",
+          "label": "Fix focus cleanup stalls during conversation restoration",
+          "author_display": "SomeoneToIgnore",
+          "related_pr": 65177
+        },
+        {
+          "oid": "a90dedb0e5225c872fdfdb67c5353b2cc01b596b",
+          "tree": "dbc6b43d0f2d153dd5b2ffdf4d50320786d6a1b5",
+          "parents": [
+            "e463c5ab74e016f6a16e02a8b21925b98643f9c7"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-14T18:53:24Z",
+          "authored_at": "2026-10-14T18:53:24Z",
+          "git_subject": "agent_servers: Add inactive v2 connection and auth foundation (#65582)",
+          "label": "agent_servers: Add inactive v2 connection and auth foundation",
+          "author_display": "benbrandt",
+          "related_pr": 65582
+        },
+        {
+          "oid": "0943bcb76cd57b06f35bb8ef7885368e24205527",
+          "tree": "e1a7822990df9b81b06569b2fa46e98d0f4e68b4",
+          "parents": [
+            "a90dedb0e5225c872fdfdb67c5353b2cc01b596b"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-14T18:53:25Z",
+          "authored_at": "2026-10-14T18:53:25Z",
+          "git_subject": "agent_servers: Share ACP connection lifecycle across v1 and v2 (#65601)",
+          "label": "agent_servers: Share ACP connection lifecycle across v1 and v2",
+          "author_display": "benbrandt",
+          "related_pr": 65601
+        },
+        {
+          "oid": "d67bbfda3c010bce64a5a9a1bb7977ef2423fd03",
+          "tree": "f466f2ad58da9fcdfd0ff83f8cf88200efae2e36",
+          "parents": [
+            "0943bcb76cd57b06f35bb8ef7885368e24205527"
+          ],
+          "login": "benbrandt",
+          "committed_at": "2026-10-14T19:28:02Z",
+          "authored_at": "2026-10-14T19:28:02Z",
+          "git_subject": "agent: Use receipts and reported state for native turns (#65420)",
+          "label": "agent: Use receipts and reported state for native turns",
+          "author_display": "benbrandt",
+          "related_pr": 65420,
+          "comparisons": [
+            {
+              "parent": "0943bcb76cd57b06f35bb8ef7885368e24205527",
+              "paths": [
+                "crates/acp_thread/src/connection.rs",
+                "crates/agent/src/agent.rs",
+                "crates/agent/src/tests/mod.rs",
+                "crates/agent/src/thread.rs",
+                "crates/agent_servers/src/e2e_tests.rs",
+                "crates/eval_cli/src/main.rs"
+              ],
+              "added": 491,
+              "deleted": 125
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "id": "pr:65502",
+          "kind": "proposal",
+          "label": "Release work",
+          "subject": "agent",
+          "status": "merged",
+          "summary": "Stop native command work at session end. This change precedes the shared receipt lifecycle.",
+          "at": "2026-10-12T16:08:51Z",
+          "source": "https://github.com/zed-industries/zed/pull/65502",
+          "at_kind": "merged",
+          "opened_at": "2026-10-12T11:19:40Z",
+          "author": "benbrandt",
+          "closed_at": "2026-10-12T16:08:51Z",
+          "merged_at": "2026-10-12T16:08:51Z",
+          "commit": "725573ec14a2e918bf07ca05a2b271728b3ca537"
+        },
+        {
+          "id": "pr:65504",
+          "kind": "proposal",
+          "label": "Prepare receipts",
+          "subject": "agent",
+          "status": "merged",
+          "summary": "Add shared tracking, cancellation and retry support. The PR stacks on #65502 and defers the native switch.",
+          "at": "2026-10-12T16:25:17Z",
+          "source": "https://github.com/zed-industries/zed/pull/65504",
+          "at_kind": "merged",
+          "opened_at": "2026-10-12T11:21:51Z",
+          "author": "benbrandt",
+          "closed_at": "2026-10-12T16:25:17Z",
+          "merged_at": "2026-10-12T16:25:17Z",
+          "commit": "c66312b200d113694fca08c1d468669028a09a0e"
+        },
+        {
+          "id": "pr:65420",
+          "kind": "proposal",
+          "label": "Switch native turns",
+          "subject": "agent",
+          "status": "merged",
+          "summary": "The PR was opened before its prerequisites. Its final description names #65502 and #65504 as prerequisites.",
+          "at": "2026-10-14T19:32:05Z",
+          "source": "https://github.com/zed-industries/zed/pull/65420",
+          "at_kind": "merged",
+          "opened_at": "2026-10-09T20:04:43Z",
+          "author": "benbrandt",
+          "closed_at": "2026-10-14T19:32:05Z",
+          "merged_at": "2026-10-14T19:32:05Z",
+          "commit": "d67bbfda3c010bce64a5a9a1bb7977ef2423fd03"
+        },
+        {
+          "id": "reference:65420",
+          "kind": "reference",
+          "label": "Delta review reference",
+          "subject": "reference",
+          "status": "link_only",
+          "summary": "A public pull request contains a review link. Its contents and role remain unknown.",
+          "at": null,
+          "source": "https://github.com/zed-industries/zed/pull/65420",
+          "at_kind": "unknown"
+        }
+      ],
+      "links": [
+        {
+          "source_id": "pr:65504",
+          "relation": "depends_on",
+          "target_id": "pr:65502",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/65504"
+        },
+        {
+          "source_id": "pr:65420",
+          "relation": "depends_on",
+          "target_id": "pr:65502",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/65420"
+        },
+        {
+          "source_id": "pr:65420",
+          "relation": "depends_on",
+          "target_id": "pr:65504",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/65420"
+        },
+        {
+          "source_id": "pr:65420",
+          "relation": "references",
+          "target_id": "reference:65420",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/65420"
+        },
+        {
+          "source_id": "pr:65502",
+          "relation": "landed_as",
+          "target_id": "commit:725573ec14a2e918bf07ca05a2b271728b3ca537",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/65502"
+        },
+        {
+          "source_id": "pr:65504",
+          "relation": "landed_as",
+          "target_id": "commit:c66312b200d113694fca08c1d468669028a09a0e",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/65504"
+        },
+        {
+          "source_id": "pr:65420",
+          "relation": "landed_as",
+          "target_id": "commit:d67bbfda3c010bce64a5a9a1bb7977ef2423fd03",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/65420"
+        }
+      ]
+    },
+    {
+      "id": "highlights",
+      "title": "Diff highlights",
+      "tip": "0dd09b6097b8245e1d7f0a4ace99b831e813c8d8",
+      "focus": "dd6f327c999ba111e38f967ff10c2e8de9cafa1a",
+      "commits": [
+        {
+          "oid": "c390dda8241747e0b03dd18ccf0f2e4d7097ee0e",
+          "tree": "39c2044607cca01d040e33dfc7ede04b99f978e6",
+          "parents": [
+            "ad339e31cab5113c16c563ba9be125c0a35f9612"
+          ],
+          "login": "cole-miller",
+          "committed_at": "2026-02-04T18:25:25Z",
+          "authored_at": "2026-02-04T18:25:25Z",
+          "git_subject": "git: Render hunk gutter highlights for side-by-side diff (#48321)",
+          "label": "git: Render hunk gutter highlights for side-by-side diff",
+          "author_display": "cole-miller",
+          "related_pr": 48321,
+          "comparisons": [
+            {
+              "parent": "ad339e31cab5113c16c563ba9be125c0a35f9612",
+              "paths": [
+                "crates/editor/src/editor.rs",
+                "crates/editor/src/element.rs"
+              ],
+              "added": 44,
+              "deleted": 33
+            }
+          ]
+        },
+        {
+          "oid": "356fb94cae3b9ed6f128a2a52fa66792ffe50580",
+          "tree": "11486467262f04b8b020a3b02df8cdaa7a943716",
+          "parents": [
+            "c390dda8241747e0b03dd18ccf0f2e4d7097ee0e"
+          ],
+          "login": "osiewicz",
+          "committed_at": "2026-02-04T18:39:33Z",
+          "authored_at": "2026-02-04T18:39:33Z",
+          "git_subject": "ci: Run tests only for the changed packages and their dependants (#48380)",
+          "label": "ci: Run tests only for the changed packages and their dependants",
+          "author_display": "osiewicz",
+          "related_pr": 48380
+        },
+        {
+          "oid": "13fbbaeb59751e9eb3c361a245e658315a06dd42",
+          "tree": "bac44e6e3ab32ae50dd4d020b0035735a96ac951",
+          "parents": [
+            "356fb94cae3b9ed6f128a2a52fa66792ffe50580"
+          ],
+          "login": "KyleBarton",
+          "committed_at": "2026-02-04T18:48:40Z",
+          "authored_at": "2026-02-04T18:48:40Z",
+          "git_subject": "Refer to devcontainer.js rather than devcontainer.cmd.js (#48387)",
+          "label": "Refer to devcontainer.js rather than devcontainer.cmd.js",
+          "author_display": "KyleBarton",
+          "related_pr": 48387
+        },
+        {
+          "oid": "bb2ee343b4f0af2ed2842746f4bbcd187f6dd290",
+          "tree": "aedc21544fb440c4503d7604335638c14f2285d5",
+          "parents": [
+            "13fbbaeb59751e9eb3c361a245e658315a06dd42"
+          ],
+          "login": "cppcoffee",
+          "committed_at": "2026-02-04T19:08:24Z",
+          "authored_at": "2026-02-04T19:08:24Z",
+          "git_subject": "project_search: Guard replace_next match lookup (#48327)",
+          "label": "project_search: Guard replace_next match lookup",
+          "author_display": "cppcoffee",
+          "related_pr": 48327
+        },
+        {
+          "oid": "fdc6282544ad7598531cadad1eb243fbc9638c66",
+          "tree": "e54eecf76df9ee561c4260f3dc2250aba062e472",
+          "parents": [
+            "bb2ee343b4f0af2ed2842746f4bbcd187f6dd290"
+          ],
+          "login": "cole-miller",
+          "committed_at": "2026-02-04T19:29:30Z",
+          "authored_at": "2026-02-04T19:29:30Z",
+          "git_subject": "git: Fix branch diff not updating when committing or changing branches (#48388)",
+          "label": "git: Fix branch diff not updating when committing or changing branches",
+          "author_display": "cole-miller",
+          "related_pr": 48388
+        },
+        {
+          "oid": "825cf2db7e84d9d1cde3a14be117f225fdef531e",
+          "tree": "1e02f002900e11595c76ee0bacab1326242f5a4b",
+          "parents": [
+            "fdc6282544ad7598531cadad1eb243fbc9638c66"
+          ],
+          "login": "osiewicz",
+          "committed_at": "2026-02-04T19:31:25Z",
+          "authored_at": "2026-02-04T19:31:25Z",
+          "git_subject": "ci: Parse Cargo.toml and Cargo.lock with Python script to determine affected packages (#48389)",
+          "label": "ci: Parse Cargo.toml and Cargo.lock with Python script to determine affected packages",
+          "author_display": "osiewicz",
+          "related_pr": 48389
+        },
+        {
+          "oid": "54588a1e7df6dde744627a299bcdaf12112df192",
+          "tree": "62a27bcb616c3f9ffc323711afb912cea347761c",
+          "parents": [
+            "825cf2db7e84d9d1cde3a14be117f225fdef531e"
+          ],
+          "login": "rtfeldman",
+          "committed_at": "2026-02-04T19:49:56Z",
+          "authored_at": "2026-02-04T19:49:56Z",
+          "git_subject": "Allow always_allow for nushell, elvish, and rc (#48395)",
+          "label": "Allow always_allow for nushell, elvish, and rc",
+          "author_display": "rtfeldman",
+          "related_pr": 48395
+        },
+        {
+          "oid": "477bb89f10d571f09ac77a1d364b0ed276fb981c",
+          "tree": "7333f4c861e0668ce7743287a3b98b623a8e3e2c",
+          "parents": [
+            "54588a1e7df6dde744627a299bcdaf12112df192"
+          ],
+          "login": "rtfeldman",
+          "committed_at": "2026-02-04T20:52:14Z",
+          "authored_at": "2026-02-04T20:52:14Z",
+          "git_subject": "Expand hardcoded agent terminal security rules (#48399)",
+          "label": "Expand hardcoded agent terminal security rules",
+          "author_display": "rtfeldman",
+          "related_pr": 48399
+        },
+        {
+          "oid": "e39c1906e1d28c4f4c8139530f388177eff92666",
+          "tree": "36678295a772350425da28e20b60e611c86ac878",
+          "parents": [
+            "477bb89f10d571f09ac77a1d364b0ed276fb981c"
+          ],
+          "login": "claserken",
+          "committed_at": "2026-02-04T21:19:33Z",
+          "authored_at": "2026-02-04T21:19:33Z",
+          "git_subject": "edit_prediction: Add Mercury accept/reject tracking (#48306)",
+          "label": "edit_prediction: Add Mercury accept/reject tracking",
+          "author_display": "claserken",
+          "related_pr": 48306
+        },
+        {
+          "oid": "c82d104e07e4260bc8f3721f5b47ec25494c2fe6",
+          "tree": "6b63c02b5541b01bf0fc1fef8bf0f099bede2b24",
+          "parents": [
+            "e39c1906e1d28c4f4c8139530f388177eff92666"
+          ],
+          "login": "katie-z-geer",
+          "committed_at": "2026-02-04T21:26:13Z",
+          "authored_at": "2026-02-04T21:26:13Z",
+          "git_subject": "Add telemetry for toolbar menu open events (#48225)",
+          "label": "Add telemetry for toolbar menu open events",
+          "author_display": "katie-z-geer",
+          "related_pr": 48225
+        },
+        {
+          "oid": "a71aa4ecf9583e0c450d0b93bf648f2b67c9e82d",
+          "tree": "65ebe456fc48c42e52979a9b84e4858590ba03ea",
+          "parents": [
+            "c82d104e07e4260bc8f3721f5b47ec25494c2fe6"
+          ],
+          "login": "katie-z-geer",
+          "committed_at": "2026-02-04T21:39:41Z",
+          "authored_at": "2026-02-04T21:39:41Z",
+          "git_subject": "Add telemetry for EP Menu Actions (#48229)",
+          "label": "Add telemetry for EP Menu Actions",
+          "author_display": "katie-z-geer",
+          "related_pr": 48229
+        },
+        {
+          "oid": "4563b5ac4faefad152d2fc627f5d0d804a515d3c",
+          "tree": "d52b1f02ced5e0d28d8246bbcb110ba929ad8277",
+          "parents": [
+            "a71aa4ecf9583e0c450d0b93bf648f2b67c9e82d"
+          ],
+          "login": "aviatesk",
+          "committed_at": "2026-02-04T22:03:15Z",
+          "authored_at": "2026-02-04T22:03:15Z",
+          "git_subject": "lsp: Add `container_name` to `lsp::Symbol` (#46822)",
+          "label": "lsp: Add `container_name` to `lsp::Symbol`",
+          "author_display": "aviatesk",
+          "related_pr": 46822
+        },
+        {
+          "oid": "4433d6d85589d9945c4ab0d69172a31539777351",
+          "tree": "eb73fb0122d58f17391835c5cf54e0425a50fc87",
+          "parents": [
+            "4563b5ac4faefad152d2fc627f5d0d804a515d3c"
+          ],
+          "login": "morgankrey",
+          "committed_at": "2026-02-04T22:11:55Z",
+          "authored_at": "2026-02-04T22:11:55Z",
+          "git_subject": "docs: Apply brand voice standards to AI documentation (#48401)",
+          "label": "docs: Apply brand voice standards to AI documentation",
+          "author_display": "morgankrey",
+          "related_pr": 48401
+        },
+        {
+          "oid": "0056bbe38687937487030cb5198cd72df1e12205",
+          "tree": "5f7eb6628f2ece9b424ccdbd7909f68b717ef586",
+          "parents": [
+            "4433d6d85589d9945c4ab0d69172a31539777351"
+          ],
+          "login": "marcocondrache",
+          "committed_at": "2026-02-04T22:21:57Z",
+          "authored_at": "2026-02-04T22:21:57Z",
+          "git_subject": "editor: Use tabs bitmask when syncing (#48366)",
+          "label": "editor: Use tabs bitmask when syncing",
+          "author_display": "marcocondrache",
+          "related_pr": 48366
+        },
+        {
+          "oid": "f0dfb443d6f7dbbdeff95c22983cc621131a9f6a",
+          "tree": "be87265eac0f762e87d9154488b185baae0532e8",
+          "parents": [
+            "0056bbe38687937487030cb5198cd72df1e12205"
+          ],
+          "login": "osiewicz",
+          "committed_at": "2026-02-04T22:33:24Z",
+          "authored_at": "2026-02-04T22:33:24Z",
+          "git_subject": "ci: Trigger tests on Cargo.toml and Cargo.lock changes (#48412)",
+          "label": "ci: Trigger tests on Cargo.toml and Cargo.lock changes",
+          "author_display": "osiewicz",
+          "related_pr": 48412
+        },
+        {
+          "oid": "dd6f327c999ba111e38f967ff10c2e8de9cafa1a",
+          "tree": "6a0bcb92b757b16def19692c7143894a87ae0814",
+          "parents": [
+            "f0dfb443d6f7dbbdeff95c22983cc621131a9f6a"
+          ],
+          "login": "cole-miller",
+          "committed_at": "2026-02-04T22:44:05Z",
+          "authored_at": "2026-02-04T22:44:05Z",
+          "git_subject": "Revert \"git: Render hunk gutter highlights for side-by-side diff (#48321)\" (#48416)",
+          "label": "Revert \"git: Render hunk gutter highlights for side-by-side diff (#48321)\"",
+          "author_display": "cole-miller",
+          "related_pr": 48416,
+          "comparisons": [
+            {
+              "parent": "f0dfb443d6f7dbbdeff95c22983cc621131a9f6a",
+              "paths": [
+                "crates/editor/src/editor.rs",
+                "crates/editor/src/element.rs"
+              ],
+              "added": 33,
+              "deleted": 44
+            }
+          ]
+        },
+        {
+          "oid": "6a71a60a127e0abf2a5c72a0bfb8f84cf2d0d460",
+          "tree": "fbd8711d16a51fbfc17478e7875a799cee0beab4",
+          "parents": [
+            "dd6f327c999ba111e38f967ff10c2e8de9cafa1a"
+          ],
+          "login": "aviatesk",
+          "committed_at": "2026-02-04T22:45:52Z",
+          "authored_at": "2026-02-04T22:45:52Z",
+          "git_subject": "lsp: Add schema support for LSP settings field (#48332)",
+          "label": "lsp: Add schema support for LSP settings field",
+          "author_display": "aviatesk",
+          "related_pr": 48332
+        },
+        {
+          "oid": "4cb85917c5f2dda560c608eef1fc73ca67fcf1a4",
+          "tree": "0cd32676c7aab148832869ff614b45c47351c986",
+          "parents": [
+            "6a71a60a127e0abf2a5c72a0bfb8f84cf2d0d460"
+          ],
+          "login": "probably-neb",
+          "committed_at": "2026-02-04T22:54:11Z",
+          "authored_at": "2026-02-04T22:54:11Z",
+          "git_subject": "Differentiate between explicit rejection and ignored in ep acceptance tracking (#48409)",
+          "label": "Differentiate between explicit rejection and ignored in ep acceptance tracking",
+          "author_display": "probably-neb",
+          "related_pr": 48409
+        },
+        {
+          "oid": "307f537ab384df99116c68e3a227ace7a299687a",
+          "tree": "5ac3c1ab776882c9ea226a88505ecca368078347",
+          "parents": [
+            "4cb85917c5f2dda560c608eef1fc73ca67fcf1a4"
+          ],
+          "login": "claserken",
+          "committed_at": "2026-02-04T22:56:26Z",
+          "authored_at": "2026-02-04T22:56:26Z",
+          "git_subject": "Remove cmpl- prefix validation from Mercury feedback (#48410)",
+          "label": "Remove cmpl- prefix validation from Mercury feedback",
+          "author_display": "claserken",
+          "related_pr": 48410
+        },
+        {
+          "oid": "bae3eda75c3a1b835d205439070961feeb76cf90",
+          "tree": "eb6a0fbec1908a01002a7caf09b3ad29e1408cd5",
+          "parents": [
+            "307f537ab384df99116c68e3a227ace7a299687a"
+          ],
+          "login": "cameron1024",
+          "committed_at": "2026-02-04T23:00:56Z",
+          "authored_at": "2026-02-04T23:00:56Z",
+          "git_subject": "git: Shader for checkerboard pattern for side-by-side diff (#48417)",
+          "label": "git: Shader for checkerboard pattern for side-by-side diff",
+          "author_display": "cameron1024",
+          "related_pr": 48417
+        },
+        {
+          "oid": "f4b715b7876657843b72e06220375547dcac9b4c",
+          "tree": "2c0a703e7a43e0e8f6d006897e3a3f9dea9774ab",
+          "parents": [
+            "bae3eda75c3a1b835d205439070961feeb76cf90"
+          ],
+          "login": "danilo-leal",
+          "committed_at": "2026-02-04T23:04:27Z",
+          "authored_at": "2026-02-04T23:04:27Z",
+          "git_subject": "docs: Fix rules description in AI overview (#48420)",
+          "label": "docs: Fix rules description in AI overview",
+          "author_display": "danilo-leal",
+          "related_pr": 48420
+        },
+        {
+          "oid": "cfb4cefb3716e51892c27a7469e1076280ab7277",
+          "tree": "d05b6150d86f9268a9c2e6c87a13a595f0bf4969",
+          "parents": [
+            "f4b715b7876657843b72e06220375547dcac9b4c"
+          ],
+          "login": "ConradIrwin",
+          "committed_at": "2026-02-04T23:35:41Z",
+          "authored_at": "2026-02-04T23:35:41Z",
+          "git_subject": "Fix multibuffer to not mark everything as edited when buffer diffs don't change (#48424)",
+          "label": "Fix multibuffer to not mark everything as edited when buffer diffs don't change",
+          "author_display": "ConradIrwin",
+          "related_pr": 48424
+        },
+        {
+          "oid": "ed3e18de6f024b0351994fedc7b281511f11b585",
+          "tree": "a97e80dce32142c86e6da1180737f2948877abb7",
+          "parents": [
+            "cfb4cefb3716e51892c27a7469e1076280ab7277"
+          ],
+          "login": "ConradIrwin",
+          "committed_at": "2026-02-04T23:36:23Z",
+          "authored_at": "2026-02-04T23:36:23Z",
+          "git_subject": "Reduce rewrapping when agent diffs are present (#48423)",
+          "label": "Reduce rewrapping when agent diffs are present",
+          "author_display": "ConradIrwin",
+          "related_pr": 48423
+        },
+        {
+          "oid": "18a01031125cb602c49e910f6f7a50090e5d5bfd",
+          "tree": "1dca2ab1256cdbfcf4309211cf1447901b56a567",
+          "parents": [
+            "ed3e18de6f024b0351994fedc7b281511f11b585"
+          ],
+          "login": "dinocosta",
+          "committed_at": "2026-02-04T23:38:00Z",
+          "authored_at": "2026-02-04T23:38:00Z",
+          "git_subject": "vim: Add $ and = as subword motion boundaries (#48276)",
+          "label": "vim: Add $ and = as subword motion boundaries",
+          "author_display": "dinocosta",
+          "related_pr": 48276
+        },
+        {
+          "oid": "7d4dd8735c8b30473f2d0d3cf2ba6e5e29c09c3b",
+          "tree": "bc176012a33cf2ebad02d92602b767c2fde3403d",
+          "parents": [
+            "18a01031125cb602c49e910f6f7a50090e5d5bfd"
+          ],
+          "login": "katie-z-geer",
+          "committed_at": "2026-02-04T23:50:59Z",
+          "authored_at": "2026-02-04T23:50:59Z",
+          "git_subject": "docs: Add missing AI features (Dec. 2025) (#48418)",
+          "label": "docs: Add missing AI features (Dec. 2025)",
+          "author_display": "katie-z-geer",
+          "related_pr": 48418
+        },
+        {
+          "oid": "2b5386b4386254101e8260ba11dfe2812d7742dd",
+          "tree": "537a838bbf058ecb65accbdc503aa26419211486",
+          "parents": [
+            "7d4dd8735c8b30473f2d0d3cf2ba6e5e29c09c3b"
+          ],
+          "login": "lex00",
+          "committed_at": "2026-02-04T23:52:43Z",
+          "authored_at": "2026-02-04T23:52:43Z",
+          "git_subject": "Fix vim increment/decrement on Markdown list markers (#47978)",
+          "label": "Fix vim increment/decrement on Markdown list markers",
+          "author_display": "lex00",
+          "related_pr": 47978
+        },
+        {
+          "oid": "49c777779a63a0f44abec3ba7bd490c8b1552667",
+          "tree": "49171d6b1e24ff7b000ae55e0216ac932eeeafb5",
+          "parents": [
+            "2b5386b4386254101e8260ba11dfe2812d7742dd"
+          ],
+          "login": null,
+          "committed_at": "2026-02-05T00:57:21Z",
+          "authored_at": "2026-02-05T00:57:21Z",
+          "git_subject": "Add stacked and split diff icons (#48427)",
+          "label": "Add stacked and split diff icons",
+          "author_display": "Matt Miller",
+          "related_pr": 48427
+        },
+        {
+          "oid": "0dd09b6097b8245e1d7f0a4ace99b831e813c8d8",
+          "tree": "ca8a974f8a313f2785400965708f85543af1965d",
+          "parents": [
+            "49c777779a63a0f44abec3ba7bd490c8b1552667"
+          ],
+          "login": "cole-miller",
+          "committed_at": "2026-02-05T03:08:26Z",
+          "authored_at": "2026-02-05T03:08:26Z",
+          "git_subject": "git: Render hunk gutter highlights for the side-by-side diff (#48433)",
+          "label": "git: Render hunk gutter highlights for the side-by-side diff",
+          "author_display": "cole-miller",
+          "related_pr": 48433,
+          "comparisons": [
+            {
+              "parent": "49c777779a63a0f44abec3ba7bd490c8b1552667",
+              "paths": [
+                "crates/editor/src/editor.rs",
+                "crates/editor/src/element.rs",
+                "crates/multi_buffer/src/multi_buffer.rs"
+              ],
+              "added": 52,
+              "deleted": 35
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "id": "pr:48321",
+          "kind": "proposal",
+          "label": "Add highlights",
+          "subject": "diff",
+          "status": "merged",
+          "summary": "Highlight changed hunks in the side-by-side diff gutter.",
+          "at": "2026-02-04T18:25:25Z",
+          "source": "https://github.com/zed-industries/zed/pull/48321",
+          "at_kind": "merged",
+          "opened_at": "2026-02-04T05:15:13Z",
+          "author": "cole-miller",
+          "closed_at": "2026-02-04T18:25:25Z",
+          "merged_at": "2026-02-04T18:25:25Z",
+          "commit": "c390dda8241747e0b03dd18ccf0f2e4d7097ee0e"
+        },
+        {
+          "id": "pr:48416",
+          "kind": "proposal",
+          "label": "Revert highlights",
+          "subject": "diff",
+          "status": "merged",
+          "summary": "The reversal names the original commit. The reviewed record gives no reason for reverting.",
+          "at": "2026-02-04T22:44:05Z",
+          "source": "https://github.com/zed-industries/zed/pull/48416",
+          "at_kind": "merged",
+          "opened_at": "2026-02-04T22:25:24Z",
+          "author": "cole-miller",
+          "closed_at": "2026-02-04T22:44:05Z",
+          "merged_at": "2026-02-04T22:44:05Z",
+          "commit": "dd6f327c999ba111e38f967ff10c2e8de9cafa1a"
+        },
+        {
+          "id": "pr:48433",
+          "kind": "proposal",
+          "label": "Restore highlights",
+          "subject": "diff",
+          "status": "merged",
+          "summary": "The author identifies a relanding of #48321. The change also touches multi_buffer.",
+          "at": "2026-02-05T03:08:26Z",
+          "source": "https://github.com/zed-industries/zed/pull/48433",
+          "at_kind": "merged",
+          "opened_at": "2026-02-05T02:56:54Z",
+          "author": "cole-miller",
+          "closed_at": "2026-02-05T03:08:26Z",
+          "merged_at": "2026-02-05T03:08:26Z",
+          "commit": "0dd09b6097b8245e1d7f0a4ace99b831e813c8d8"
+        }
+      ],
+      "links": [
+        {
+          "source_id": "pr:48416",
+          "relation": "reverts",
+          "target_id": "pr:48321",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/48416"
+        },
+        {
+          "source_id": "pr:48433",
+          "relation": "relands",
+          "target_id": "pr:48321",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/48433"
+        },
+        {
+          "source_id": "pr:48321",
+          "relation": "landed_as",
+          "target_id": "commit:c390dda8241747e0b03dd18ccf0f2e4d7097ee0e",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/48321"
+        },
+        {
+          "source_id": "pr:48416",
+          "relation": "landed_as",
+          "target_id": "commit:dd6f327c999ba111e38f967ff10c2e8de9cafa1a",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/48416"
+        },
+        {
+          "source_id": "pr:48433",
+          "relation": "landed_as",
+          "target_id": "commit:0dd09b6097b8245e1d7f0a4ace99b831e813c8d8",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/48433"
+        }
+      ]
+    },
+    {
+      "id": "clipboard",
+      "title": "Early branches",
+      "tip": "ce7966d00b48e6ab50de578239bb3cd76a0b0394",
+      "focus": "fb3a190a038404b56829b32a6cdcf40f2703f8ae",
+      "commits": [
+        {
+          "oid": "7469240a2ec50fe1dbaa10d7f87651757cba927f",
+          "tree": "d0bb7674952083e224fa451024ff22bbeef4c1fa",
+          "parents": [
+            "0d69b632b1d763755f41280b8c1fbd272f17b421"
+          ],
+          "login": "nathansobo",
+          "committed_at": "2021-04-13T01:52:30Z",
+          "authored_at": "2021-04-13T01:52:30Z",
+          "git_subject": "Rename application binary to improve appearance of app menu",
+          "label": "Rename application binary to improve appearance of app menu",
+          "author_display": "nathansobo"
+        },
+        {
+          "oid": "f4c1ffc3294ee1743d68e76d41c5ca0624edc4fe",
+          "tree": "a569b77f2cd2c95a6e16fec5f2ea1374aea9d556",
+          "parents": [
+            "7469240a2ec50fe1dbaa10d7f87651757cba927f"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-13T12:58:10Z",
+          "authored_at": "2021-04-13T12:58:10Z",
+          "git_subject": "Start on copy-paste",
+          "label": "Start on copy-paste",
+          "author_display": "as-cii"
+        },
+        {
+          "oid": "13514aae6c7dafa466618b48991ab1667dd1c46f",
+          "tree": "c0970937f19a58d89686548aaf67d7ba5a7ddc7f",
+          "parents": [
+            "f4c1ffc3294ee1743d68e76d41c5ca0624edc4fe"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-13T17:03:56Z",
+          "authored_at": "2021-04-13T17:03:56Z",
+          "git_subject": "Allow metadata to be associated with text written to clipboard",
+          "label": "Allow metadata to be associated with text written to clipboard",
+          "author_display": "as-cii"
+        },
+        {
+          "oid": "c83f02dd0469c460d0236366a5e4dcb60b48dc67",
+          "tree": "e17b12b28456dedd4b8121d9b49a3696ba935b8c",
+          "parents": [
+            "13514aae6c7dafa466618b48991ab1667dd1c46f"
+          ],
+          "login": "maxbrunsfeld",
+          "committed_at": "2021-04-14T00:28:51Z",
+          "authored_at": "2021-04-13T23:51:28Z",
+          "git_subject": "Implement multi-selection copy/cut/paste",
+          "label": "Implement multi-selection copy/cut/paste",
+          "author_display": "maxbrunsfeld"
+        },
+        {
+          "oid": "e08293507648a59837d68fec5df2a824b4642cd1",
+          "tree": "b3bbde98855560f90feb432bd5965b7f0f2f3d71",
+          "parents": [
+            "c83f02dd0469c460d0236366a5e4dcb60b48dc67"
+          ],
+          "login": "maxbrunsfeld",
+          "committed_at": "2021-04-14T00:58:13Z",
+          "authored_at": "2021-04-14T00:58:13Z",
+          "git_subject": "Handle 'full-line' clipboard items when pasting",
+          "label": "Handle 'full-line' clipboard items when pasting",
+          "author_display": "maxbrunsfeld"
+        },
+        {
+          "oid": "0a2d2aa6845e5866e9e4304417b670c378f62485",
+          "tree": "acd2e74acf154c80e2e5423461ad76009d63abb5",
+          "parents": [
+            "7469240a2ec50fe1dbaa10d7f87651757cba927f"
+          ],
+          "login": "nathansobo",
+          "committed_at": "2021-04-14T02:07:25Z",
+          "authored_at": "2021-04-14T02:07:25Z",
+          "git_subject": "Replace app/app_mut on contexts with AsRef/AsMut impls",
+          "label": "Replace app/app_mut on contexts with AsRef/AsMut impls",
+          "author_display": "nathansobo"
+        },
+        {
+          "oid": "4a395314b2ca380ad59a35ff1dfffa71855d2c02",
+          "tree": "91b6d00d00287238f4db46b8c1562d40cf00a0a5",
+          "parents": [
+            "e08293507648a59837d68fec5df2a824b4642cd1"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-14T09:15:55Z",
+          "authored_at": "2021-04-14T09:15:55Z",
+          "git_subject": "Handle paste correctly when there is only one full-line in the clipboard",
+          "label": "Handle paste correctly when there is only one full-line in the clipboard",
+          "author_display": "as-cii"
+        },
+        {
+          "oid": "6a181ac692915fede07fee17a6efc4ecd0ac1a8f",
+          "tree": "0c3a05954e42d9bf4a5ef201d4b44a600a33e187",
+          "parents": [
+            "4a395314b2ca380ad59a35ff1dfffa71855d2c02"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-14T09:56:17Z",
+          "authored_at": "2021-04-14T09:54:58Z",
+          "git_subject": "Add test for copying/cutting/pasting full lines",
+          "label": "Add test for copying/cutting/pasting full lines",
+          "author_display": "as-cii"
+        },
+        {
+          "oid": "a1053f782086edda49d1b2ca7a2514894d4e289f",
+          "tree": "6a22733766fe51fe8d435f59de6c0d7556f471e0",
+          "parents": [
+            "6a181ac692915fede07fee17a6efc4ecd0ac1a8f"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-14T09:59:39Z",
+          "authored_at": "2021-04-14T09:59:39Z",
+          "git_subject": ":memo:",
+          "label": ":memo:",
+          "author_display": "as-cii"
+        },
+        {
+          "oid": "40980edffe5f32e8b1e655df7afa03f696169864",
+          "tree": "d3e89ae4b59e751045bdec5a47c1f591fac04515",
+          "parents": [
+            "a1053f782086edda49d1b2ca7a2514894d4e289f",
+            "0a2d2aa6845e5866e9e4304417b670c378f62485"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-14T10:05:52Z",
+          "authored_at": "2021-04-14T10:05:52Z",
+          "git_subject": "Merge branch 'master' into copy-paste",
+          "label": "Merge branch 'master' into copy-paste",
+          "author_display": "as-cii",
+          "comparisons": [
+            {
+              "parent": "a1053f782086edda49d1b2ca7a2514894d4e289f",
+              "paths": [
+                "gpui/src/app.rs",
+                "zed/src/editor/buffer/mod.rs",
+                "zed/src/editor/buffer_view.rs",
+                "zed/src/editor/display_map/mod.rs",
+                "zed/src/file_finder.rs",
+                "zed/src/workspace/mod.rs",
+                "zed/src/workspace/pane.rs",
+                "zed/src/workspace/workspace.rs",
+                "zed/src/workspace/workspace_view.rs",
+                "zed/src/worktree/worktree.rs"
+              ],
+              "added": 102,
+              "deleted": 84
+            },
+            {
+              "parent": "0a2d2aa6845e5866e9e4304417b670c378f62485",
+              "paths": [
+                "Cargo.lock",
+                "gpui/Cargo.toml",
+                "gpui/src/app.rs",
+                "gpui/src/clipboard.rs",
+                "gpui/src/lib.rs",
+                "gpui/src/platform/mac/platform.rs",
+                "gpui/src/platform/mod.rs",
+                "gpui/src/platform/test.rs",
+                "zed/Cargo.toml",
+                "zed/src/editor/buffer/mod.rs",
+                "zed/src/editor/buffer_view.rs",
+                "zed/src/workspace/workspace_view.rs"
+              ],
+              "added": 560,
+              "deleted": 34
+            }
+          ]
+        },
+        {
+          "oid": "f755cbbe98341b1b1857361d9e7d309c8b3e2e52",
+          "tree": "3291a8c6aad89a4dc702bb762a07ed43ca1f86be",
+          "parents": [
+            "0a2d2aa6845e5866e9e4304417b670c378f62485"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-14T12:47:18Z",
+          "authored_at": "2021-04-14T12:47:18Z",
+          "git_subject": "Dispatch global actions only once when triggering a menu item",
+          "label": "Dispatch global actions only once when triggering a menu item",
+          "author_display": "as-cii"
+        },
+        {
+          "oid": "fb3a190a038404b56829b32a6cdcf40f2703f8ae",
+          "tree": "d3e89ae4b59e751045bdec5a47c1f591fac04515",
+          "parents": [
+            "0a2d2aa6845e5866e9e4304417b670c378f62485",
+            "40980edffe5f32e8b1e655df7afa03f696169864"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-14T13:49:30Z",
+          "authored_at": "2021-04-14T13:49:30Z",
+          "git_subject": "Merge pull request #18 from zed-industries/copy-paste",
+          "label": "Merge copy-paste",
+          "author_display": "as-cii",
+          "related_pr": 18,
+          "comparisons": [
+            {
+              "parent": "0a2d2aa6845e5866e9e4304417b670c378f62485",
+              "paths": [
+                "Cargo.lock",
+                "gpui/Cargo.toml",
+                "gpui/src/app.rs",
+                "gpui/src/clipboard.rs",
+                "gpui/src/lib.rs",
+                "gpui/src/platform/mac/platform.rs",
+                "gpui/src/platform/mod.rs",
+                "gpui/src/platform/test.rs",
+                "zed/Cargo.toml",
+                "zed/src/editor/buffer/mod.rs",
+                "zed/src/editor/buffer_view.rs",
+                "zed/src/workspace/workspace_view.rs"
+              ],
+              "added": 560,
+              "deleted": 34
+            },
+            {
+              "parent": "40980edffe5f32e8b1e655df7afa03f696169864",
+              "paths": [],
+              "added": 0,
+              "deleted": 0
+            }
+          ]
+        },
+        {
+          "oid": "29d2236ed2e62b177dc96d2a79a28339332089e7",
+          "tree": "91337b10a570f19ca26d32bba8508b02da17a1a0",
+          "parents": [
+            "fb3a190a038404b56829b32a6cdcf40f2703f8ae",
+            "f755cbbe98341b1b1857361d9e7d309c8b3e2e52"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-14T13:50:07Z",
+          "authored_at": "2021-04-14T13:50:07Z",
+          "git_subject": "Merge pull request #19 from zed-industries/single-global-action-dispatch",
+          "label": "Merge single-global-action-dispatch",
+          "author_display": "as-cii",
+          "related_pr": 19,
+          "comparisons": [
+            {
+              "parent": "fb3a190a038404b56829b32a6cdcf40f2703f8ae",
+              "paths": [
+                "gpui/src/app.rs"
+              ],
+              "added": 5,
+              "deleted": 4
+            },
+            {
+              "parent": "f755cbbe98341b1b1857361d9e7d309c8b3e2e52",
+              "paths": [
+                "Cargo.lock",
+                "gpui/Cargo.toml",
+                "gpui/src/app.rs",
+                "gpui/src/clipboard.rs",
+                "gpui/src/lib.rs",
+                "gpui/src/platform/mac/platform.rs",
+                "gpui/src/platform/mod.rs",
+                "gpui/src/platform/test.rs",
+                "zed/Cargo.toml",
+                "zed/src/editor/buffer/mod.rs",
+                "zed/src/editor/buffer_view.rs",
+                "zed/src/workspace/workspace_view.rs"
+              ],
+              "added": 560,
+              "deleted": 34
+            }
+          ]
+        },
+        {
+          "oid": "cf23b0e4a2e34fa33c9f9d3e461d4b7156b078ef",
+          "tree": "6d0b51df6d107fd7bf367b097fd2871e87904856",
+          "parents": [
+            "29d2236ed2e62b177dc96d2a79a28339332089e7"
+          ],
+          "login": "as-cii",
+          "committed_at": "2021-04-14T14:30:03Z",
+          "authored_at": "2021-04-14T14:30:03Z",
+          "git_subject": "Prompt for paths asynchronously to avoid double borrow",
+          "label": "Prompt for paths asynchronously to avoid double borrow",
+          "author_display": "as-cii"
+        },
+        {
+          "oid": "f455355c780cafe7db8b39f22aa960cc71fb233e",
+          "tree": "6d0b51df6d107fd7bf367b097fd2871e87904856",
+          "parents": [
+            "29d2236ed2e62b177dc96d2a79a28339332089e7",
+            "cf23b0e4a2e34fa33c9f9d3e461d4b7156b078ef"
+          ],
+          "login": "nathansobo",
+          "committed_at": "2021-04-14T15:06:14Z",
+          "authored_at": "2021-04-14T15:06:14Z",
+          "git_subject": "Merge pull request #20 from zed-industries/async-prompt-for-paths",
+          "label": "Merge async-prompt-for-paths",
+          "author_display": "nathansobo",
+          "related_pr": 20,
+          "comparisons": [
+            {
+              "parent": "29d2236ed2e62b177dc96d2a79a28339332089e7",
+              "paths": [
+                "Cargo.lock",
+                "gpui/Cargo.toml",
+                "gpui/src/app.rs",
+                "gpui/src/platform/mac/platform.rs",
+                "gpui/src/platform/mod.rs",
+                "gpui/src/platform/test.rs",
+                "zed/src/workspace/mod.rs"
+              ],
+              "added": 70,
+              "deleted": 35
+            },
+            {
+              "parent": "cf23b0e4a2e34fa33c9f9d3e461d4b7156b078ef",
+              "paths": [],
+              "added": 0,
+              "deleted": 0
+            }
+          ]
+        },
+        {
+          "oid": "4cef25eff8b247d0cbbc4f6cc7ef8ba2ba96ad21",
+          "tree": "4cad51039640fa37e37b14d7dce8f21360452f83",
+          "parents": [
+            "f455355c780cafe7db8b39f22aa960cc71fb233e"
+          ],
+          "login": "nathansobo",
+          "committed_at": "2021-04-14T15:08:52Z",
+          "authored_at": "2021-04-14T01:15:08Z",
+          "git_subject": "Replace easy-parallel with scoped-pool for path searches",
+          "label": "Replace easy-parallel with scoped-pool for path searches",
+          "author_display": "nathansobo"
+        },
+        {
+          "oid": "e97ce4ff587a69ce10134295d3cd895acc1f62a1",
+          "tree": "98c41355d5ec172ff1e79e1166525e6beee9b8a0",
+          "parents": [
+            "4cef25eff8b247d0cbbc4f6cc7ef8ba2ba96ad21"
+          ],
+          "login": "nathansobo",
+          "committed_at": "2021-04-14T15:11:11Z",
+          "authored_at": "2021-04-14T15:11:11Z",
+          "git_subject": "Fix after method rename",
+          "label": "Fix after method rename",
+          "author_display": "nathansobo"
+        },
+        {
+          "oid": "ce7966d00b48e6ab50de578239bb3cd76a0b0394",
+          "tree": "98c41355d5ec172ff1e79e1166525e6beee9b8a0",
+          "parents": [
+            "f455355c780cafe7db8b39f22aa960cc71fb233e",
+            "e97ce4ff587a69ce10134295d3cd895acc1f62a1"
+          ],
+          "login": "nathansobo",
+          "committed_at": "2021-04-14T15:11:26Z",
+          "authored_at": "2021-04-14T15:11:26Z",
+          "git_subject": "Merge pull request #16 from zed-industries/scoped-pool",
+          "label": "Merge scoped-pool",
+          "author_display": "nathansobo",
+          "related_pr": 16,
+          "comparisons": [
+            {
+              "parent": "f455355c780cafe7db8b39f22aa960cc71fb233e",
+              "paths": [
+                "Cargo.lock",
+                "gpui/Cargo.toml",
+                "gpui/src/app.rs",
+                "gpui/src/lib.rs",
+                "zed/src/file_finder.rs",
+                "zed/src/worktree/fuzzy.rs",
+                "zed/src/worktree/worktree.rs"
+              ],
+              "added": 54,
+              "deleted": 13
+            },
+            {
+              "parent": "e97ce4ff587a69ce10134295d3cd895acc1f62a1",
+              "paths": [],
+              "added": 0,
+              "deleted": 0
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "id": "pr:18",
+          "kind": "proposal",
+          "label": "Smarter paste",
+          "subject": "clipboard",
+          "status": "merged",
+          "summary": "Preserve the selection structure when copying and pasting. Inspect both Git parents.",
+          "at": "2021-04-14T13:49:30Z",
+          "source": "https://github.com/zed-industries/zed/pull/18",
+          "at_kind": "merged",
+          "opened_at": "2021-04-14T10:04:14Z",
+          "author": "as-cii",
+          "closed_at": "2021-04-14T13:49:30Z",
+          "merged_at": "2021-04-14T13:49:30Z",
+          "commit": "fb3a190a038404b56829b32a6cdcf40f2703f8ae"
+        },
+        {
+          "id": "pr:19",
+          "kind": "proposal",
+          "label": "Dispatch once",
+          "subject": "command",
+          "status": "merged",
+          "summary": "Prevent a menu command from reaching a global handler twice. Proximity to the clipboard merge does not establish a dependency.",
+          "at": "2021-04-14T13:50:07Z",
+          "source": "https://github.com/zed-industries/zed/pull/19",
+          "at_kind": "merged",
+          "opened_at": "2021-04-14T12:50:46Z",
+          "author": "as-cii",
+          "closed_at": "2021-04-14T13:50:07Z",
+          "merged_at": "2021-04-14T13:50:07Z",
+          "commit": "29d2236ed2e62b177dc96d2a79a28339332089e7"
+        },
+        {
+          "id": "pr:20",
+          "kind": "proposal",
+          "label": "Async prompts",
+          "subject": "file",
+          "status": "merged",
+          "summary": "Prompt for paths asynchronously to avoid a double borrow in a modal dialog.",
+          "at": "2021-04-14T15:06:14Z",
+          "source": "https://github.com/zed-industries/zed/pull/20",
+          "at_kind": "merged",
+          "opened_at": "2021-04-14T14:32:20Z",
+          "author": "as-cii",
+          "closed_at": "2021-04-14T15:06:14Z",
+          "merged_at": "2021-04-14T15:06:14Z",
+          "commit": "f455355c780cafe7db8b39f22aa960cc71fb233e"
+        },
+        {
+          "id": "pr:16",
+          "kind": "proposal",
+          "label": "Reuse threads",
+          "subject": "concurrency",
+          "status": "merged",
+          "summary": "Use a pool for path searches. This proposal was numbered before the other three and merged last.",
+          "at": "2021-04-14T15:11:26Z",
+          "source": "https://github.com/zed-industries/zed/pull/16",
+          "at_kind": "merged",
+          "opened_at": "2021-04-14T01:28:27Z",
+          "author": "nathansobo",
+          "closed_at": "2021-04-14T15:11:26Z",
+          "merged_at": "2021-04-14T15:11:26Z",
+          "commit": "ce7966d00b48e6ab50de578239bb3cd76a0b0394"
+        }
+      ],
+      "links": [
+        {
+          "source_id": "pr:18",
+          "relation": "landed_as",
+          "target_id": "commit:fb3a190a038404b56829b32a6cdcf40f2703f8ae",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/18"
+        },
+        {
+          "source_id": "pr:19",
+          "relation": "landed_as",
+          "target_id": "commit:29d2236ed2e62b177dc96d2a79a28339332089e7",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/19"
+        },
+        {
+          "source_id": "pr:20",
+          "relation": "landed_as",
+          "target_id": "commit:f455355c780cafe7db8b39f22aa960cc71fb233e",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/20"
+        },
+        {
+          "source_id": "pr:16",
+          "relation": "landed_as",
+          "target_id": "commit:ce7966d00b48e6ab50de578239bb3cd76a0b0394",
+          "evidence_url": "https://github.com/zed-industries/zed/pull/16"
+        }
+      ]
+    }
+  ],
+  "passages": [
+    {
+      "id": "code:selected-sha",
+      "oid": "9bf75d543485f1778362fedf27faf245146da531",
+      "blob": "073283f76a3677e11f1c6dbfa5c2415e09eb859c",
+      "path": "crates/git_ui/src/git_graph.rs",
+      "lines_inclusive": [
+        2412,
+        2423
+      ],
+      "side": "result",
+      "url": "https://github.com/zed-industries/zed/blob/9bf75d543485f1778362fedf27faf245146da531/crates/git_ui/src/git_graph.rs#L2412-L2423",
+      "summary": "When the SHA is unchanged, the code returns before resetting file expansion and scroll state."
+    }
+  ],
+  "pull_requests": [
+    {
+      "number": 16,
+      "url": "https://github.com/zed-industries/zed/pull/16",
+      "login": "nathansobo",
+      "created_at": "2021-04-14T01:28:27Z",
+      "closed_at": "2021-04-14T15:11:26Z",
+      "merged_at": "2021-04-14T15:11:26Z",
+      "head": "e97ce4ff587a69ce10134295d3cd895acc1f62a1",
+      "landed": "ce7966d00b48e6ab50de578239bb3cd76a0b0394"
+    },
+    {
+      "number": 18,
+      "url": "https://github.com/zed-industries/zed/pull/18",
+      "login": "as-cii",
+      "created_at": "2021-04-14T10:04:14Z",
+      "closed_at": "2021-04-14T13:49:30Z",
+      "merged_at": "2021-04-14T13:49:30Z",
+      "head": "40980edffe5f32e8b1e655df7afa03f696169864",
+      "landed": "fb3a190a038404b56829b32a6cdcf40f2703f8ae"
+    },
+    {
+      "number": 19,
+      "url": "https://github.com/zed-industries/zed/pull/19",
+      "login": "as-cii",
+      "created_at": "2021-04-14T12:50:46Z",
+      "closed_at": "2021-04-14T13:50:07Z",
+      "merged_at": "2021-04-14T13:50:07Z",
+      "head": "f755cbbe98341b1b1857361d9e7d309c8b3e2e52",
+      "landed": "29d2236ed2e62b177dc96d2a79a28339332089e7"
+    },
+    {
+      "number": 20,
+      "url": "https://github.com/zed-industries/zed/pull/20",
+      "login": "as-cii",
+      "created_at": "2021-04-14T14:32:20Z",
+      "closed_at": "2021-04-14T15:06:14Z",
+      "merged_at": "2021-04-14T15:06:14Z",
+      "head": "cf23b0e4a2e34fa33c9f9d3e461d4b7156b078ef",
+      "landed": "f455355c780cafe7db8b39f22aa960cc71fb233e"
+    },
+    {
+      "number": 48321,
+      "url": "https://github.com/zed-industries/zed/pull/48321",
+      "login": "cole-miller",
+      "created_at": "2026-02-04T05:15:13Z",
+      "closed_at": "2026-02-04T18:25:25Z",
+      "merged_at": "2026-02-04T18:25:25Z",
+      "head": "ea774dd2d1a708baf9258d22ed2618c6c6ab5c5d",
+      "landed": "c390dda8241747e0b03dd18ccf0f2e4d7097ee0e"
+    },
+    {
+      "number": 48416,
+      "url": "https://github.com/zed-industries/zed/pull/48416",
+      "login": "cole-miller",
+      "created_at": "2026-02-04T22:25:24Z",
+      "closed_at": "2026-02-04T22:44:05Z",
+      "merged_at": "2026-02-04T22:44:05Z",
+      "head": "81e41f0c4f84f30a3a16fc534f398c82176e66fa",
+      "landed": "dd6f327c999ba111e38f967ff10c2e8de9cafa1a"
+    },
+    {
+      "number": 48433,
+      "url": "https://github.com/zed-industries/zed/pull/48433",
+      "login": "cole-miller",
+      "created_at": "2026-02-05T02:56:54Z",
+      "closed_at": "2026-02-05T03:08:26Z",
+      "merged_at": "2026-02-05T03:08:26Z",
+      "head": "ad4b7e95cda4a09c32e9e0348b35b13848ce2b16",
+      "landed": "0dd09b6097b8245e1d7f0a4ace99b831e813c8d8"
+    },
+    {
+      "number": 61666,
+      "url": "https://github.com/zed-industries/zed/pull/61666",
+      "login": "apoorva-01",
+      "created_at": "2026-07-26T05:14:59Z",
+      "closed_at": "2026-08-19T13:34:15Z",
+      "merged_at": null,
+      "head": "ec183d842f4c51a704cfb072c7018e9f61805a2f",
+      "landed": null
+    },
+    {
+      "number": 63322,
+      "url": "https://github.com/zed-industries/zed/pull/63322",
+      "login": "Jason-Shen2",
+      "created_at": "2026-08-27T16:33:15Z",
+      "closed_at": "2026-11-23T11:12:09Z",
+      "merged_at": "2026-11-23T11:12:09Z",
+      "head": "bf8152b92378b69f35d541309de7635dbde65661",
+      "landed": "9bf75d543485f1778362fedf27faf245146da531"
+    },
+    {
+      "number": 65420,
+      "url": "https://github.com/zed-industries/zed/pull/65420",
+      "login": "benbrandt",
+      "created_at": "2026-10-09T20:04:43Z",
+      "closed_at": "2026-10-14T19:32:05Z",
+      "merged_at": "2026-10-14T19:32:05Z",
+      "head": "030f3836ad50b928cd8e9d918b1b26854d64812a",
+      "landed": "d67bbfda3c010bce64a5a9a1bb7977ef2423fd03"
+    },
+    {
+      "number": 65502,
+      "url": "https://github.com/zed-industries/zed/pull/65502",
+      "login": "benbrandt",
+      "created_at": "2026-10-12T11:19:40Z",
+      "closed_at": "2026-10-12T16:08:51Z",
+      "merged_at": "2026-10-12T16:08:51Z",
+      "head": "0d7d47243ed532e241b1b503bb7a43dce2dbbf9e",
+      "landed": "725573ec14a2e918bf07ca05a2b271728b3ca537"
+    },
+    {
+      "number": 65504,
+      "url": "https://github.com/zed-industries/zed/pull/65504",
+      "login": "benbrandt",
+      "created_at": "2026-10-12T11:21:51Z",
+      "closed_at": "2026-10-12T16:25:17Z",
+      "merged_at": "2026-10-12T16:25:17Z",
+      "head": "b82087b526f86368805af6a04a8ce83dc32e2f61",
+      "landed": "c66312b200d113694fca08c1d468669028a09a0e"
+    },
+    {
+      "number": 67263,
+      "url": "https://github.com/zed-industries/zed/pull/67263",
+      "login": "aakashbapna",
+      "created_at": "2026-11-20T17:39:41Z",
+      "closed_at": "2026-11-23T11:02:34Z",
+      "merged_at": null,
+      "head": "19a6b04aa5c2463b00d19f937468fcaf0c4f09c6",
+      "landed": null
+    },
+    {
+      "number": 67320,
+      "url": "https://github.com/zed-industries/zed/pull/67320",
+      "login": "ptweezy",
+      "created_at": "2026-11-22T07:11:08Z",
+      "closed_at": "2026-11-23T11:30:55Z",
+      "merged_at": "2026-11-23T11:30:55Z",
+      "head": "21d86cc638807d3f023642301ad44c4e33f60e9d",
+      "landed": "d5b6a7f1ec4610dd58ee71a199581eed3ac5ada0"
+    }
+  ]
+}

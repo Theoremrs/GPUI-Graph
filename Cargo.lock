@@ -2037,6 +2037,7 @@ version = "1.0.0"
 dependencies = [
  "gpui-graph",
  "gpui-graph-canvas",
+ "gpui-graph-history",
  "gpui-kit",
  "serde_json",
  "tempfile",
@@ -3041,6 +3042,16 @@ dependencies = [
  "gpui-kit",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "gpui-graph-history"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -18,6 +18,7 @@ upstream = ["gpui-graph-canvas/upstream"]
 [dependencies]
 gpui-graph-canvas.workspace = true
 gpui-graph.workspace = true
+gpui-graph-history = { path = "crates/gpui-graph-history" }
 # The recorder and verification walkthrough both drive GPUI through its input API.
 gpui-kit = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
@@ -27,7 +28,7 @@ tempfile.workspace = true
 
 [workspace]
 resolver = "2"
-members = ["crates/gpui-graph", "crates/gpui-graph-canvas"]
+members = ["crates/gpui-graph-history", "crates/gpui-graph", "crates/gpui-graph-canvas"]
 # Measured on its own, see its README.
 exclude = ["crates/gpui-graph-bench"]
 
