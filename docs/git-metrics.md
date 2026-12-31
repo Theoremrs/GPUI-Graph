@@ -18,8 +18,9 @@ Methodology, reproducibility commands, JSON schema, and verified measurements fo
 
 2. **Native GPUI Metal Benchmark Driver** — [`src/git_metrics.rs`](../src/git_metrics.rs) (+ [`src/git_metrics/`](../src/git_metrics/))
    - Invoked via `fleet --bench-git <repository> [--compact] [--theme light|dark]`.
-   - Entry point: `crate::git_metrics::run(path: &Path, size: (f32, f32), theme: ThemeMode)`.
-   - Opens an offscreen Metal-backed `HeadlessAppContext` window (modeled on [`src/film.rs`](../src/film.rs)) hosting the real integrated `FleetApp`, opens `<repository>` via `FleetApp::open_repository`, drives real GPUI inputs (`cmd-k`, text input, `up`/`down`, `escape`, wheel scroll, camera pan/zoom, range expansion), and prints a machine-readable JSON document (`schema: "gpui-graph.git-metrics.v1"`) to `stdout` (progress to `stderr`).
+   - Entry point: `crate::git_metrics::run(path: &Path, viewport: (f32, f32), theme: ThemeMode)`.
+   - Opens an offscreen Metal window with the real `FleetApp` and local repository reader. The driver sends GPUI keyboard and wheel events to search, History and the drawer. Pan uses the canvas pan API. Range expansion uses the same graph synchronization as the app. These two groups measure rendering and layout after programmatic changes. They exclude pointer dispatch and hit testing.
+   - Emits JSON on standard output and progress on standard error. The measurement ends when the GPUI frame returns. The display compositor and physical refresh are outside this interval.
 
 ## Running the Tests & Benchmarks
 
@@ -56,27 +57,15 @@ PATH="$RUST_PATH" cargo run --release --locked --no-default-features --features 
 PATH="$RUST_PATH" cargo run --release --locked -- --bench-git /path/to/repo --compact --theme dark > bench-compact-dark.json
 ```
 
-## Measurement Methodology (§10)
+## What is measured
 
-- **Wall-clock time**: `std::time::Instant` around each operation / rendered Metal frame.
-- **CPU time**: POSIX `clock_gettime(CLOCK_THREAD_CPUTIME_ID)` for main-thread CPU time and `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` for process-wide CPU time (including background indexing/search threads).
-- **Resident memory (RSS)**: macOS `task_info(MACH_TASK_BASIC_INFO)` (`resident_size`, `resident_size_max`) combined with `getrusage(RUSAGE_SELF).ru_maxrss` (bytes on macOS), sampled at startup, window ready, cold neighborhood, cold full index, warm search, warm history, steady pan, integrated complete, and final completion.
-- **Percentiles**: Exact nearest-rank `p50`, `p95`, `p99`, plus `min`, `mean`, `max` in milliseconds (`round3`).
-- **Warm-up and sample counts**:
-  - `cold_neighborhood`: ticks `background_executor().tick()` until stage-1 neighborhood data arrives and immediately renders the first visible Metal frame (`first_frame_rendered: true`), reporting `open_to_data_ms`, `first_frame_render_ms`, and total `wall_ms` separately before background full-commit / path indexing runs (budget: `<= 2000 ms`).
-  - `cold_full_commits`: optional stage-2 checkpoint when full commit ancestry finishes streaming (for repos larger than the initial neighborhood).
-  - `cold_full_index`: full background history + changed-path index completion.
-  - `warm_search`: 10 warm-up queries + **100 measured warm single-keystroke queries** (`cmd-k` -> prefix typed outside timing -> single real final character keystroke via `dispatch_keystroke` -> search settles -> 1 Metal frame rendered; budget: `p95 <= 100 ms`).
-  - `warm_history`: 10 warm-up steps + **100 measured warm single-keystroke steps** (`up`/`down` via `KeyDownEvent`/`KeyUpEvent` -> 1 Metal frame rendered with matching highlight; asynchronous background diff loads drained outside the highlight window; budget: `p95 <= 50 ms`).
-  - `steady_pan`: 30 warm-up frames + **600 measured steady pan frames** at reading zoom (`1.0`) with mounted node, `nodes_drawn`, and `routes_found` counts (budget: `p95 <= 16.7 ms` at 60 Hz).
-  - `overview_markers`: 15 warm-up + 120 measured frames on the real integrated Git graph at overview zoom (`0.28`), plus isolated Metal `overview_markers` layer (9-unit markers at 18-unit lane pitch).
-  - `drawer_scrolling`: 15 warm-up + 60 measured single-event `ScrollEvent` + 1 Metal render frames each on History (`git-history-scroll`) and Details (`git-details-scroll`).
-  - `range_expansion`: 3 warm-up + 15 measured expand/collapse cycles on a real folded range, reporting mounted nodes before and after.
-  - Isolated Metal layers for §10 attribution (20 warm-up + 120 measured frames each at identical viewport and theme):
-    - `background_dots` (exact 1.5×1.5 rounded `CanvasPalette` dot grid small-quad path)
-    - `wires` (96 orthogonal/turn 1.25-unit ancestry paths)
-    - `text` (42 IBM Plex Sans commit/author/stat rows)
-    - `illustrated_nodes` (32 reading-zoom 56×56 nodes using `crate::git_art::glyph`)
+- Wall time uses Rust's monotonic `Instant`. Two CPU clocks measure the main thread and the whole application process, including its indexing tasks. Git subprocess CPU is excluded. Their elapsed time still contributes to wall time.
+- The memory reports include current resident memory and the process peak in bytes and MiB. Per-operation distributions use nearest-rank percentiles.
+- Cold opening starts in a ready window. The first frame presents a bounded neighborhood. The headless driver delivers the next-frame callback, then times full history and changed-path indexing from the same starting point. Missing first frames, truncated history and incomplete path indexes fail the run.
+- Search and History each use ten warm-ups and 100 single-key samples. Search types a prefix before timing the last character. History renders the new highlight before draining asynchronous diff work.
+- Pan uses 30 warm-ups and 600 frames at 1×. It moves toward older commits and back in 14-point steps. Overview uses 15 warm-ups and 120 frames at 0.28×. Zoom preserves the viewport center. Both groups report mounted and drawn nodes. A run with no drawn nodes fails.
+- History and Details each get 15 warm-ups and 60 timed wheel events. Expansion centers a folded range, checks that a member mounts and runs three warm-ups and 15 expand/collapse cycles. An unavailable range has zero measured cycles.
+- The isolated layer groups draw dots, overview markers, wires, type and illustrated nodes separately. Each uses 15 warm-ups and 120 measurements. These are diagnostics for specific paint operations.
 
 ## Machine-Readable Output Schema (`gpui-graph.git-metrics.v1`)
 

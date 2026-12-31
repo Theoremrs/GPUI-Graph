@@ -98,7 +98,8 @@ fn require_complete_index(
     let Some(coverage) = coverage else {
         return Err("the background path index never started".into());
     };
-    if !coverage.complete
+    if commits == 0
+        || !coverage.complete
         || coverage.canceled
         || coverage.indexed_commits != commits
         || coverage.total_commits != Some(commits)
@@ -338,16 +339,18 @@ pub fn measure(
     let full_thread_cpu_ms = c_full.thread_elapsed_since(c_open).as_secs_f64() * 1000.0;
     let full_process_cpu_ms = c_full.process_elapsed_since(c_open).as_secs_f64() * 1000.0;
 
-    let (load_error, snapshot_arc, mounted_after_full, coverage) = studio.cx.update(|cx| {
-        let app = studio.app.read(cx);
-        let source_id = app.git.location.source.clone();
-        (
-            app.git.error.clone(),
-            app.git.source_arc(&source_id),
-            app.graph.mounted(),
-            app.git.path_coverage(&source_id).cloned(),
-        )
-    });
+    let (load_error, snapshot_arc, mounted_after_full, coverage, truncated) =
+        studio.cx.update(|cx| {
+            let app = studio.app.read(cx);
+            let source_id = app.git.location.source.clone();
+            (
+                app.git.error.clone(),
+                app.git.source_arc(&source_id),
+                app.graph.mounted(),
+                app.git.path_coverage(&source_id).cloned(),
+                app.git.has_more_commits(&source_id),
+            )
+        });
     if let Some(err) = load_error {
         return Err(format!("failed to open {}: {err}", path.display()));
     }
@@ -359,18 +362,10 @@ pub fn measure(
     })?;
 
     require_complete_index(coverage.as_ref(), snapshot.commits.len())?;
-    let cold_obs = cold_obs.unwrap_or(ColdObservation {
-        open_to_data_ms: full_wall_ms,
-        first_frame_render_ms: 0.0,
-        wall_ms: full_wall_ms,
-        thread_cpu_ms: full_thread_cpu_ms,
-        process_cpu_ms: full_process_cpu_ms,
-        commits_loaded: snapshot.commits.len(),
-        mounted_nodes: mounted_after_full,
-        ticks: stage1_ticks,
-        first_frame_rendered: false,
-        memory: memory_sample(),
-    });
+    if truncated {
+        return Err("the benchmark ended before the entire commit history loaded".into());
+    }
+    let cold_obs = cold_obs.ok_or("the first neighborhood was never rendered")?;
 
     memory_phases.push(PhaseMemory {
         phase: "cold_neighborhood".into(),
@@ -461,7 +456,7 @@ pub fn measure(
     groups.insert("warm_history".into(), history_json);
 
     // 4. Steady pan (600 frames after warm-up at reading zoom on the real integrated graph).
-    let (pan_timing, pan_json) = measure_steady_pan(&mut studio);
+    let (pan_timing, pan_json) = measure_steady_pan(&mut studio)?;
     record_mem(&mut memory_phases, "steady_pan");
     eprintln!(
         "  steady_pan ({STEADY_PAN_FRAMES}): wall p50={:.2} ms p95={:.2} ms | cpu p50={:.2} ms p95={:.2} ms",
@@ -473,7 +468,7 @@ pub fn measure(
     groups.insert("steady_pan".into(), pan_json);
 
     // 5. Integrated overview zoom frames + isolated overview marker layer (§10).
-    let (_, overview_integrated_json) = measure_integrated_overview(&mut studio);
+    let (_, overview_integrated_json) = measure_integrated_overview(&mut studio)?;
     let (_, overview_layer_json) = measure_layer(LayerKind::OverviewMarkers, viewport, theme);
     groups.insert(
         "overview_markers".into(),
@@ -820,30 +815,45 @@ fn measure_warm_history(studio: &mut BenchStudio) -> (GroupTiming, Value) {
     (timing, summary)
 }
 
-fn measure_steady_pan(studio: &mut BenchStudio) -> (GroupTiming, Value) {
-    // Anchor at reading zoom (1.0).
-    let base_camera = studio.cx.update(|cx| studio.app.read(cx).graph.camera(cx));
-    let reading_base = ViewportTransform::new(base_camera.pan_x, base_camera.pan_y, 1.0);
+/// Zoom around the canvas center, just like the toolbar. Reusing a pan offset
+/// at a new scale can put a long history thousands of pixels outside the frame.
+fn zoom_for_measurement(studio: &mut BenchStudio, zoom: f32) {
     studio.with_window(|app, window, cx| {
-        app.update(cx, |app, cx| app.graph.restore(reading_base, cx));
+        app.update(cx, |app, cx| {
+            let current = app.graph.camera(cx);
+            app.graph.zoom(zoom / current.zoom, cx);
+        });
         window.render_frame(cx);
     });
+}
 
-    let mut pan_x = reading_base.pan_x;
-    let pan_y = reading_base.pan_y;
+fn pan_frame(studio: &mut BenchStudio, dx: f32) {
+    studio.with_window(|app, window, cx| {
+        let canvas = app.read(cx).graph.canvas_view().clone();
+        canvas.update(cx, |view, cx| view.pan_by(dx, 0.0, cx));
+        window.render_frame(cx);
+    });
+}
+
+fn require_drawn_nodes(group: &str, counts: &[usize]) -> Result<(), String> {
+    if counts.is_empty() || counts.iter().all(|&n| n == 0) {
+        return Err(format!(
+            "{group} drew no Git nodes, refusing to time an empty viewport"
+        ));
+    }
+    Ok(())
+}
+
+fn measure_steady_pan(studio: &mut BenchStudio) -> Result<(GroupTiming, Value), String> {
+    zoom_for_measurement(studio, 1.0);
 
     for i in 0..STEADY_PAN_WARMUP {
         let dir = if (i / 15).is_multiple_of(2) {
-            -1.0
-        } else {
             1.0
+        } else {
+            -1.0
         };
-        pan_x += 18.0 * dir;
-        let next = ViewportTransform::new(pan_x, pan_y, 1.0);
-        studio.with_window(|app, window, cx| {
-            app.update(cx, |app, cx| app.graph.restore(next, cx));
-            window.render_frame(cx);
-        });
+        pan_frame(studio, 18.0 * dir);
     }
 
     let mut wall_ms = Vec::with_capacity(STEADY_PAN_FRAMES);
@@ -856,19 +866,14 @@ fn measure_steady_pan(studio: &mut BenchStudio) -> (GroupTiming, Value) {
 
     for i in 0..STEADY_PAN_FRAMES {
         let dir = if (i / 60).is_multiple_of(2) {
-            -1.0
-        } else {
             1.0
+        } else {
+            -1.0
         };
-        pan_x += 14.0 * dir;
-        let next = ViewportTransform::new(pan_x, pan_y, 1.0);
 
         let t0 = Instant::now();
         let c0 = CpuInstant::now();
-        studio.with_window(|app, window, cx| {
-            app.update(cx, |app, cx| app.graph.restore(next, cx));
-            window.render_frame(cx);
-        });
+        pan_frame(studio, 14.0 * dir);
         let c1 = CpuInstant::now();
         let w = t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -891,6 +896,7 @@ fn measure_steady_pan(studio: &mut BenchStudio) -> (GroupTiming, Value) {
     }
 
     let timing = GroupTiming::from_samples(&wall_ms, &thread_cpu_ms, &process_cpu_ms);
+    require_drawn_nodes("steady pan", &nodes_drawn)?;
     let mount_stats = MountStats::from_counts(&mounts);
     let summary = json!({
         "mode": "integrated_app",
@@ -905,57 +911,51 @@ fn measure_steady_pan(studio: &mut BenchStudio) -> (GroupTiming, Value) {
         "routes_found": MountStats::from_counts(&routes_found).to_json(),
         "timing": timing.to_json(),
     });
-    (timing, summary)
+    Ok((timing, summary))
 }
 
-fn measure_integrated_overview(studio: &mut BenchStudio) -> (GroupTiming, Value) {
+fn measure_integrated_overview(studio: &mut BenchStudio) -> Result<(GroupTiming, Value), String> {
     let base = studio.cx.update(|cx| studio.app.read(cx).graph.camera(cx));
     let overview_zoom = 0.28_f32;
-    let mut pan_x = base.pan_x;
-    let pan_y = base.pan_y;
+    zoom_for_measurement(studio, overview_zoom);
 
     for i in 0..OVERVIEW_WARMUP {
-        let dir = if (i / 8).is_multiple_of(2) { -1.0 } else { 1.0 };
-        pan_x += 12.0 * dir;
-        let next = ViewportTransform::new(pan_x, pan_y, overview_zoom);
-        studio.with_window(|app, window, cx| {
-            app.update(cx, |app, cx| app.graph.restore(next, cx));
-            window.render_frame(cx);
-        });
+        let dir = if (i / 8).is_multiple_of(2) { 1.0 } else { -1.0 };
+        pan_frame(studio, 12.0 * dir);
     }
 
     let mut wall_ms = Vec::with_capacity(OVERVIEW_FRAMES);
     let mut thread_cpu_ms = Vec::with_capacity(OVERVIEW_FRAMES);
     let mut process_cpu_ms = Vec::with_capacity(OVERVIEW_FRAMES);
     let mut mounts = Vec::with_capacity(OVERVIEW_FRAMES);
+    let mut nodes_drawn = Vec::with_capacity(OVERVIEW_FRAMES);
 
     for i in 0..OVERVIEW_FRAMES {
         let dir = if (i / 30).is_multiple_of(2) {
-            -1.0
-        } else {
             1.0
+        } else {
+            -1.0
         };
-        pan_x += 10.0 * dir;
-        let next = ViewportTransform::new(pan_x, pan_y, overview_zoom);
 
         let t0 = Instant::now();
         let c0 = CpuInstant::now();
-        studio.with_window(|app, window, cx| {
-            app.update(cx, |app, cx| app.graph.restore(next, cx));
-            window.render_frame(cx);
-        });
+        pan_frame(studio, 10.0 * dir);
         let c1 = CpuInstant::now();
         wall_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
         thread_cpu_ms.push(c1.thread_elapsed_since(c0).as_secs_f64() * 1000.0);
         process_cpu_ms.push(c1.process_elapsed_since(c0).as_secs_f64() * 1000.0);
-        mounts.push(studio.cx.update(|cx| studio.app.read(cx).graph.mounted()));
+        studio.cx.update(|cx| {
+            let graph = &studio.app.read(cx).graph;
+            mounts.push(graph.mounted());
+            nodes_drawn.push(graph.canvas_view().read(cx).last_frame_work().nodes_drawn);
+        });
     }
 
+    require_drawn_nodes("overview", &nodes_drawn)?;
     // Restore reading zoom for subsequent groups.
     studio.with_window(|app, window, cx| {
         app.update(cx, |app, cx| {
-            app.graph
-                .restore(ViewportTransform::new(base.pan_x, base.pan_y, 1.0), cx);
+            app.graph.restore(base, cx);
         });
         window.render_frame(cx);
     });
@@ -967,9 +967,10 @@ fn measure_integrated_overview(studio: &mut BenchStudio) -> (GroupTiming, Value)
         "warmup_frames": OVERVIEW_WARMUP,
         "measured_frames": wall_ms.len(),
         "mounted_nodes": MountStats::from_counts(&mounts).to_json(),
+        "nodes_drawn": MountStats::from_counts(&nodes_drawn).to_json(),
         "timing": timing.to_json(),
     });
-    (timing, summary)
+    Ok((timing, summary))
 }
 
 fn measure_drawer_scrolling(studio: &mut BenchStudio) -> Value {
@@ -1088,6 +1089,25 @@ fn measure_range_expansion(
 
     let range_id = range.id.clone();
     let member_count = range.members.len();
+    // Center the folded node before counting expansion work. Otherwise the
+    // selected commit can be thousands of columns from the materialized range.
+    if let Some(range_node) = projected.node(&range_id) {
+        let rect = range_node.rect;
+        studio.with_window(|app, window, cx| {
+            app.update(cx, |app, cx| {
+                let view = app
+                    .graph
+                    .canvas_view()
+                    .read(cx)
+                    .viewport_bounds()
+                    .expect("rendered Git canvas");
+                let tx = (f32::from(view.size.width) - rect.width) / 2.0 - rect.x;
+                let ty = (f32::from(view.size.height) - rect.height) / 2.0 - rect.y;
+                app.graph.restore(ViewportTransform::new(tx, ty, 1.0), cx);
+            });
+            window.render_frame(cx);
+        });
+    }
 
     let toggle_range = |studio: &mut BenchStudio, expand: bool| -> (f64, f64, f64, usize) {
         let snap_arc = Arc::clone(snapshot);
@@ -1117,9 +1137,24 @@ fn measure_range_expansion(
         )
     };
 
+    let visible = |studio: &mut BenchStudio, keys: &[String]| {
+        studio.cx.update(|cx| {
+            keys.iter()
+                .any(|key| studio.app.read(cx).graph.has_visible_node(key, cx))
+        })
+    };
+    if !visible(studio, std::slice::from_ref(&range_id)) {
+        notes.push("range_expansion: could not materialize folded range".into());
+        return json!({"measured_cycles": 0});
+    }
     for _ in 0..RANGE_EXPAND_WARMUP {
         let _ = toggle_range(studio, true);
+        let materialized = visible(studio, &range.members);
         let _ = toggle_range(studio, false);
+        if !materialized {
+            notes.push("range_expansion: no member was mounted after expansion".into());
+            return json!({"measured_cycles": 0});
+        }
     }
 
     let mut expand_wall = Vec::with_capacity(RANGE_EXPAND_CYCLES);
@@ -1166,6 +1201,13 @@ fn measure_range_expansion(
 mod coverage_tests {
     use super::*;
     use gpui_graph_history::local::IndexCoverage;
+
+    #[test]
+    fn mounted_but_offscreen_nodes_do_not_qualify_for_pan_measurements() {
+        assert!(require_drawn_nodes("pan", &[]).is_err());
+        assert!(require_drawn_nodes("pan", &[0; 600]).is_err());
+        assert!(require_drawn_nodes("pan", &[3, 5, 4]).is_ok());
+    }
 
     #[test]
     fn a_neighborhood_or_incomplete_path_index_is_not_a_full_run() {
