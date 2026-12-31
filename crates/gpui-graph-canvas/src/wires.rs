@@ -91,12 +91,18 @@ pub struct ResolvedWire {
     depths: (f32, f32),
     style: EdgePresentationStyle,
     decoration: EdgeDecoration,
+    capped: bool,
 }
 
 impl ResolvedWire {
     /// Whether the resolved connection draws an arrowhead at the receiving port.
     pub fn has_arrow(&self) -> bool {
         self.decoration.arrow
+    }
+
+    /// Whether the resolved connection draws a perpendicular end-cap at the receiving port.
+    pub fn is_capped(&self) -> bool {
+        self.capped
     }
 
     /// The whole line from socket to socket, also where it runs underneath its own nodes.
@@ -142,6 +148,7 @@ pub(crate) struct WireSpec {
     pub corners: Vec<CanvasPoint>,
     pub style: EdgePresentationStyle,
     pub decoration: EdgeDecoration,
+    pub capped: bool,
 }
 
 pub(crate) struct UnresolvedSpec {
@@ -469,6 +476,7 @@ impl WireLabelLayer {
                 depths: (frame.depth(&spec.from), frame.depth(&spec.to)),
                 style: spec.style.clone(),
                 decoration: spec.decoration,
+                capped: spec.capped,
             });
         }
         drop(memory);
@@ -824,6 +832,14 @@ pub(crate) fn paint_wires(
                 wire.style.stroke_color,
                 window,
             );
+        } else if wire.capped {
+            paint_cap(
+                route.end(),
+                width,
+                ARROW_LENGTH * scale * if strong { 1.25 } else { 1.0 },
+                wire.style.stroke_color,
+                window,
+            );
         }
     }
     for link in &frame.unresolved {
@@ -894,6 +910,16 @@ fn paint_arrow(tip: CanvasPoint, approach: f32, length: f32, color: Hsla, window
     builder.line_to(at(CanvasPoint::new(back, tip.y - half)));
     builder.line_to(at(CanvasPoint::new(back, tip.y + half)));
     builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_cap(tip: CanvasPoint, width: f32, length: f32, color: Hsla, window: &mut Window) {
+    let half = length * 0.65;
+    let mut builder = PathBuilder::stroke(px((width * 1.25).max(1.5)));
+    builder.move_to(at(CanvasPoint::new(tip.x, tip.y - half)));
+    builder.line_to(at(CanvasPoint::new(tip.x, tip.y + half)));
     if let Ok(path) = builder.build() {
         window.paint_path(path, color);
     }

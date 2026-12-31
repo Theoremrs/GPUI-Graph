@@ -654,6 +654,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                             .collect(),
                         style,
                         decoration,
+                        capped: false,
                     });
                 }
                 Err((placed, reason)) => unresolved.push(UnresolvedSpec {
@@ -667,6 +668,29 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
                     },
                 }),
             }
+        }
+        let host_relations = self.host.read(cx).host_relations(&canvas_rec.canvas_id, cx);
+        let fallback_y = layout.port_anchor_y_px * zoom;
+        for rel in host_relations {
+            connected
+                .entry(rel.from.placement_id.clone())
+                .or_default()
+                .insert(rel.from.key.clone());
+            connected
+                .entry(rel.to.placement_id.clone())
+                .or_default()
+                .insert(rel.to.key.clone());
+            wires.push(WireSpec {
+                connection_id: rel.id,
+                from_fallback_y: fallback_y,
+                to_fallback_y: fallback_y,
+                from: rel.from,
+                to: rel.to,
+                corners: rel.corners.into_iter().map(on_screen).collect(),
+                style: rel.style,
+                decoration: rel.decoration,
+                capped: rel.capped,
+            });
         }
         (
             WireLabelLayer {

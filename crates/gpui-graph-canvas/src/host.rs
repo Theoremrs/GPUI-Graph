@@ -5,8 +5,9 @@
 //! and bridge active-work controls.
 
 use gpui_graph::{
-    CanvasId, CanvasPlacement, CanvasPoint, CanvasRecord, GraphOwner, MeasuredNodeSize,
-    PlacementId, PlacementTarget, ResolvedCanvasLayout, SemanticDetailLevel,
+    CanvasId, CanvasPlacement, CanvasPoint, CanvasRecord, ConnectionId, GraphOwner,
+    MeasuredNodeSize, PlacementId, PlacementTarget, PortRef, ResolvedCanvasLayout,
+    SemanticDetailLevel,
 };
 use std::rc::Rc;
 
@@ -14,7 +15,24 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{AnyElement, App, Context, Hsla, Window};
 
 use crate::ports::NodeHandle;
+use crate::presenters::EdgePresentationStyle;
 use crate::sheet::NodeTone;
+use crate::wires::EdgeDecoration;
+
+/// Read-only relation supplied directly by a host without encoding it as an
+/// execution dependency, containment link, or work assignment.
+#[derive(Debug, Clone)]
+pub struct HostRelation {
+    pub id: ConnectionId,
+    pub from: PortRef,
+    pub to: PortRef,
+    /// Optional intermediate corners in canvas units (bypasses automatic obstacle search).
+    pub corners: Vec<CanvasPoint>,
+    pub style: EdgePresentationStyle,
+    pub decoration: EdgeDecoration,
+    /// Paint a perpendicular cap at the target end (e.g. a closed alternative).
+    pub capped: bool,
+}
 
 /// Host-agnostic summary of one active running work item surfaced in the corner minimap
 /// and active-work compact controls.
@@ -98,6 +116,12 @@ pub trait GraphCanvasHost: Sized + 'static {
     /// Route moves to that projection in [`Self::move_placement`] as well.
     fn display_canvas<'a>(&'a self, id: &CanvasId, cx: &'a App) -> Option<&'a CanvasRecord> {
         self.owner(cx).canvas(id)
+    }
+
+    /// Read-only relations supplied directly by the host when domain links are not
+    /// execution dependencies, containment links, or work assignments.
+    fn host_relations(&self, _canvas_id: &CanvasId, _cx: &App) -> Vec<HostRelation> {
+        Vec::new()
     }
 
     /// Currently active/running placement on the canvas (tracked when active-node following is on).

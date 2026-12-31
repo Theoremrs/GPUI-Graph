@@ -22,7 +22,8 @@ pub mod wires;
 pub use canvas_view::{CanvasChrome, FrameWork, GraphCanvasView, MinimapPresence, MinimapStyle};
 pub use gestures::{DragBy, ScrollGesture};
 pub use host::{
-    ActiveWorkSummary, CanvasCaption, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs, NodeMenu,
+    ActiveWorkSummary, CanvasCaption, ExternalStatus, GraphCanvasHost, HostNodeRenderArgs,
+    HostRelation, NodeMenu,
 };
 pub use ports::NodeHandle;
 pub use presenters::{
