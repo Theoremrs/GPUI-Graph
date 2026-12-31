@@ -31,7 +31,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Bounds, BoxShadow, ContentMask, Context, Entity, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
-    Point, Render, SharedString, Size, StatefulInteractiveElement as _, Styled, Subscription,
+    Point, Render, Role, SharedString, Size, StatefulInteractiveElement as _, Styled, Subscription,
     Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, rems, size,
 };
 
@@ -956,6 +956,7 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         let handle = self.node_focus_handle(placement_id, window, cx);
         let placeholder = div()
             .id(node_frame_id(placement_id))
+            .role(Role::Group)
             .track_focus(&handle)
             .absolute()
             .left(px(place.x))
@@ -1061,6 +1062,8 @@ impl<H: GraphCanvasHost> GraphCanvasView<H> {
         let grabbable = by_node && self.host.read(cx).is_draggable(&pid, cx);
         let node = div()
             .id(node_frame_id(&pid))
+            .role(Role::Group)
+            .aria_selected(is_selected)
             .test_support()
             .when_some(focus, |node, handle| {
                 node.track_focus(&handle)

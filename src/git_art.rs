@@ -4,25 +4,27 @@
 //! [`gpui_graph_history::icons`] so the native app and the generated review sheet
 //! (`docs/git-illustrations-sheet.svg`) always share identical upright geometry.
 //!
-//! Glyphs are cached per `(catalog_revision, resolved_key, variant, scale_bucket, appearance)`
-//! and automatically invalidated when the catalog changes. If an asset is removed or malformed,
-//! local fallback preserves exact layout bounds so node ports and wires never move.
+//! Glyphs are cached per `(catalog_revision, resolved_key, variant, scale_bucket, appearance)`.
+//! Switching themes (Light ↔ Dark) or updating the catalog immediately invalidates and drops
+//! stale GPU rasters. If an asset is removed or malformed, local fallback preserves exact
+//! layout bounds so node ports and wires never move.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_graph_canvas::CanvasPalette;
+#[cfg(test)]
+use gpui_graph_history::icons::FallbackReason;
 use gpui_graph_history::icons::{
-    self, FallbackReason, FillRole, GlyphCatalog, GlyphDrawing, GlyphVariant, PathCommand,
-    StrokeRole, SvgPalette, VIEW_BOX,
+    self, FillRole, GlyphCatalog, GlyphDrawing, GlyphVariant, PathCommand, StrokeRole, SvgPalette,
+    VIEW_BOX,
 };
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, FillOptions, FillRule, Global, Hsla,
-    InteractiveElement as _, IntoElement, LineCap, LineJoin, ParentElement as _, PathBuilder,
-    PathStyle, Pixels, RenderImage, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StrokeOptions, Styled as _, Window, canvas, div, img, point,
-    prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, Bounds, FillOptions, FillRule, Global, Hsla, IntoElement, LineCap, LineJoin,
+    ParentElement as _, PathBuilder, PathStyle, Pixels, RenderImage, RenderOnce, SharedString,
+    StrokeOptions, Styled as _, Window, canvas, div, img, point, prelude::FluentBuilder as _, px,
+    rems,
 };
 
 /// Discrete device-pixel rasterization buckets to avoid cache thrash during smooth zoom.
@@ -51,15 +53,21 @@ struct CacheKey {
 /// Application-wide catalog and rasterized-glyph cache stored as a GPUI [`Global`].
 struct GlyphArtState {
     catalog: GlyphCatalog,
+    catalog_version: &'static str,
     revision: u64,
+    theme_dark: Option<bool>,
     images: HashMap<CacheKey, Arc<RenderImage>>,
 }
 
 impl Default for GlyphArtState {
     fn default() -> Self {
+        let catalog = icons::default_catalog();
+        let catalog_version = catalog.version();
         Self {
-            catalog: icons::default_catalog(),
+            catalog,
+            catalog_version,
             revision: 1,
+            theme_dark: None,
             images: HashMap::new(),
         }
     }
@@ -67,11 +75,29 @@ impl Default for GlyphArtState {
 
 impl Global for GlyphArtState {}
 
-/// Replace the active glyph catalog (for example when loading a catalog update or testing
-/// asset removal/malformation) and invalidate all cached geometry/images immediately.
+impl GlyphArtState {
+    /// Drain stale images when the active theme or catalog version changes.
+    fn sync_appearance_and_catalog(&mut self, dark: bool) -> Vec<Arc<RenderImage>> {
+        let theme_changed = self.theme_dark.is_some_and(|prev| prev != dark);
+        let version_changed = self.catalog_version != self.catalog.version();
+        self.theme_dark = Some(dark);
+        self.catalog_version = self.catalog.version();
+        if theme_changed || version_changed {
+            self.revision = self.revision.wrapping_add(1).max(1);
+            self.images.drain().map(|(_, image)| image).collect()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// Replace the active glyph catalog (for example when testing asset removal or malformation)
+/// and immediately invalidate and drop all cached images.
+#[cfg(test)]
 pub fn set_catalog(catalog: GlyphCatalog, window: Option<&mut Window>, cx: &mut App) {
     let old_images: Vec<Arc<RenderImage>> = {
         let state = cx.default_global::<GlyphArtState>();
+        state.catalog_version = catalog.version();
         state.catalog = catalog;
         state.revision = state.revision.wrapping_add(1).max(1);
         state.images.drain().map(|(_, img)| img).collect()
@@ -80,40 +106,30 @@ pub fn set_catalog(catalog: GlyphCatalog, window: Option<&mut Window>, cx: &mut 
 }
 
 /// Restore the default bundled 28-glyph catalog and clear the cache.
+#[cfg(test)]
 pub fn reset_catalog(window: Option<&mut Window>, cx: &mut App) {
     set_catalog(icons::default_catalog(), window, cx);
 }
 
-/// Drop all cached glyph rasters (e.g. on catalog or appearance reset).
+/// Drop all cached glyph rasters immediately.
+#[cfg(test)]
 pub fn invalidate_cache(window: Option<&mut Window>, cx: &mut App) {
     if !cx.has_global::<GlyphArtState>() {
         return;
     }
-    let old_images: Vec<Arc<RenderImage>> = cx
-        .global_mut::<GlyphArtState>()
-        .images
-        .drain()
-        .map(|(_, img)| img)
-        .collect();
+    let old_images: Vec<Arc<RenderImage>> = {
+        let state = cx.global_mut::<GlyphArtState>();
+        state.revision = state.revision.wrapping_add(1).max(1);
+        state.images.drain().map(|(_, img)| img).collect()
+    };
     drop_images(old_images, window, cx);
 }
 
 /// Number of rasterized glyph entries currently retained in the cache.
+#[cfg(test)]
 pub fn cache_len(cx: &App) -> usize {
     cx.try_global::<GlyphArtState>()
         .map_or(0, |state| state.images.len())
-}
-
-/// Accessible name for `key` under the active catalog (respecting local fallbacks).
-pub fn accessible_name(key: &str, cx: &App) -> &'static str {
-    if let Some(state) = cx.try_global::<GlyphArtState>() {
-        let (entry, _) = state.catalog.resolve_healthy_entry(key);
-        entry.map_or("Illustration", |e| e.accessible_name())
-    } else {
-        let catalog = icons::default_catalog();
-        let (entry, _) = catalog.resolve_healthy_entry(key);
-        entry.map_or("Illustration", |e| e.accessible_name())
-    }
 }
 
 fn drop_images(images: Vec<Arc<RenderImage>>, mut window: Option<&mut Window>, cx: &mut App) {
@@ -173,26 +189,10 @@ pub fn glyph(key: &str, size: f32, color: Hsla) -> AnyElement {
 /// Render the semantic glyph `key` using an explicit [`GlyphVariant`].
 pub fn glyph_with_variant(key: &str, variant: GlyphVariant, size: f32, color: Hsla) -> AnyElement {
     GitGlyph {
-        id: None,
         key: SharedString::from(key.to_string()),
         variant,
         size: size.max(1.0),
         color,
-        accessible_override: None,
-    }
-    .into_any_element()
-}
-
-/// Render a standalone accessible image glyph with a stable domain-derived [`ElementId`],
-/// `Role::Image`, and catalog-provided `aria_label`.
-pub fn glyph_labeled(id: impl Into<ElementId>, key: &str, size: f32, color: Hsla) -> AnyElement {
-    GitGlyph {
-        id: Some(id.into()),
-        key: SharedString::from(key.to_string()),
-        variant: GlyphVariant::for_size(size),
-        size: size.max(1.0),
-        color,
-        accessible_override: None,
     }
     .into_any_element()
 }
@@ -295,6 +295,7 @@ pub fn node_illustration(
 }
 
 /// Resolution receipt returned by [`resolve_visual_glyph`] for diagnostics and testing.
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct VisualGlyphInfo {
     pub resolved_key: &'static str,
@@ -304,6 +305,7 @@ pub struct VisualGlyphInfo {
 }
 
 /// Resolve `key` against the active GPUI catalog without requiring a window.
+#[cfg(test)]
 pub fn resolve_visual_glyph(key: &str, variant: GlyphVariant, cx: &mut App) -> VisualGlyphInfo {
     let state = cx.default_global::<GlyphArtState>();
     let (resolved_key, drawing, fallback) = state.catalog.drawing_or_fallback(key, variant);
@@ -321,12 +323,10 @@ pub fn resolve_visual_glyph(key: &str, variant: GlyphVariant, cx: &mut App) -> V
 
 #[derive(IntoElement)]
 struct GitGlyph {
-    id: Option<ElementId>,
     key: SharedString,
     variant: GlyphVariant,
     size: f32,
     color: Hsla,
-    accessible_override: Option<SharedString>,
 }
 
 impl RenderOnce for GitGlyph {
@@ -337,16 +337,13 @@ impl RenderOnce for GitGlyph {
         let device_px = self.size * rem_scale * window.scale_factor();
         let bucket = scale_bucket(device_px);
 
-        let (revision, resolved_key, accessible_name, drawing, cached_image) = {
+        let (stale_images, revision, resolved_key, drawing, cached_image) = {
             let state = cx.default_global::<GlyphArtState>();
+            let stale_images = state.sync_appearance_and_catalog(dark);
             let revision = state.revision;
             let (resolved_key, drawing, _fallback) = state
                 .catalog
                 .drawing_or_fallback(self.key.as_ref(), self.variant);
-            let accessible_name = state
-                .catalog
-                .get(resolved_key)
-                .map_or("Illustration", |entry| entry.accessible_name());
             let cache_key = CacheKey {
                 revision,
                 key: resolved_key,
@@ -356,8 +353,11 @@ impl RenderOnce for GitGlyph {
                 dark,
             };
             let cached = state.images.get(&cache_key).cloned();
-            (revision, resolved_key, accessible_name, drawing, cached)
+            (stale_images, revision, resolved_key, drawing, cached)
         };
+        if !stale_images.is_empty() {
+            drop_images(stale_images, Some(window), cx);
+        }
 
         let image = match cached_image {
             Some(existing) => Some(existing),
@@ -389,9 +389,6 @@ impl RenderOnce for GitGlyph {
             }
         };
 
-        let label = self
-            .accessible_override
-            .unwrap_or_else(|| SharedString::from(accessible_name));
         let box_size = rems(self.size / 16.0);
         let color = self.color;
 
@@ -408,25 +405,12 @@ impl RenderOnce for GitGlyph {
             .into_any_element(),
         };
 
-        match self.id {
-            Some(id) => div()
-                .id(id)
-                .role(Role::Image)
-                .aria_label(label)
-                .relative()
-                .size(box_size)
-                .flex_shrink_0()
-                .when(alpha < 0.999, |el| el.opacity(alpha))
-                .child(inner)
-                .into_any_element(),
-            None => div()
-                .relative()
-                .size(box_size)
-                .flex_shrink_0()
-                .when(alpha < 0.999, |el| el.opacity(alpha))
-                .child(inner)
-                .into_any_element(),
-        }
+        div()
+            .relative()
+            .size(box_size)
+            .flex_shrink_0()
+            .when(alpha < 0.999, |el| el.opacity(alpha))
+            .child(inner)
     }
 }
 
@@ -539,7 +523,6 @@ mod tests {
             div()
                 .size_full()
                 .child(glyph(self.key, self.size, color))
-                .child(glyph_labeled("labeled-glyph", self.key, 24.0, color))
                 .child(glyph_tile(self.key, 18.0, color))
                 .child(
                     div()
@@ -600,10 +583,10 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn renders_all_28_glyphs_across_themes_preserves_bounds_and_falls_back(
+    fn renders_all_28_glyphs_across_themes_invalidates_cache_and_preserves_bounds(
         cx: &mut TestAppContext,
     ) {
-        cx.update(|cx| gpui_kit::init(cx));
+        cx.update(gpui_kit::init);
         let measured = Rc::new(RefCell::new(None));
         let measured_ref = Rc::clone(&measured);
         let (view, cx) = cx.add_window_view(move |_, _| GlyphHost {
@@ -618,31 +601,72 @@ mod tests {
         assert_eq!(f32::from(baseline_bounds.size.width), 56.0);
         assert_eq!(f32::from(baseline_bounds.size.height), 56.0);
 
-        // Render every catalog glyph in both Light and Dark themes and verify identical bounds.
-        for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            cx.update(|window, cx| {
-                Theme::change(mode, Some(window), cx);
+        // Render all 28 catalog glyphs in Light theme and verify identical bounds.
+        cx.update(|window, cx| {
+            Theme::change(ThemeMode::Light, Some(window), cx);
+        });
+        for entry in icons::default_catalog().entries() {
+            let key = entry.key();
+            view.update(cx, |host, cx| {
+                host.key = key;
+                cx.notify();
             });
-            for entry in icons::default_catalog().entries() {
-                let key = entry.key();
-                view.update(cx, |host, cx| {
-                    host.key = key;
-                    cx.notify();
-                });
-                cx.run_until_parked();
-                let current = measured.borrow().expect("bounds measured");
-                assert_eq!(
-                    current.size, baseline_bounds.size,
-                    "bounds drifted for `{key}` in {mode:?}"
-                );
-            }
+            cx.run_until_parked();
+            let current = measured.borrow().expect("bounds measured");
+            assert_eq!(
+                current.size, baseline_bounds.size,
+                "bounds drifted for `{key}` in Light theme"
+            );
         }
 
-        let cached_before = cx.read(|cx| cache_len(cx));
+        let light_cached = cx.read(cache_len);
         assert!(
-            cached_before >= 28 * 2,
-            "expected cached rasters for both themes/variants, got {cached_before}"
+            light_cached >= 28 * 2,
+            "expected cached Full+Compact rasters for all 28 Light glyphs, got {light_cached}"
         );
+
+        // Switching Light -> Dark must immediately invalidate stale Light rasters on next paint.
+        cx.update(|window, cx| {
+            Theme::change(ThemeMode::Dark, Some(window), cx);
+        });
+        view.update(cx, |host, cx| {
+            host.key = "terminal";
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let after_theme_switch = cx.read(cache_len);
+        assert!(
+            after_theme_switch > 0 && after_theme_switch < light_cached,
+            "theme change must drop stale Light cache entries (light={light_cached}, after_switch={after_theme_switch})"
+        );
+
+        // Render all 28 glyphs in Dark theme and verify identical bounds.
+        for entry in icons::default_catalog().entries() {
+            let key = entry.key();
+            view.update(cx, |host, cx| {
+                host.key = key;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let current = measured.borrow().expect("bounds measured");
+            assert_eq!(
+                current.size, baseline_bounds.size,
+                "bounds drifted for `{key}` in Dark theme"
+            );
+        }
+        assert!(cx.read(cache_len) >= 28 * 2);
+
+        // Explicit cache invalidation clears all retained rasters and next paint repopulates them.
+        cx.update(|window, cx| {
+            invalidate_cache(Some(window), cx);
+            assert_eq!(cache_len(cx), 0, "invalidate_cache must drain cache");
+        });
+        view.update(cx, |host, cx| {
+            host.key = "merge";
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.read(cache_len) > 0);
 
         // Removing an asset invalidates cache and falls back cleanly with identical bounds.
         cx.update(|window, cx| {
@@ -654,7 +678,10 @@ mod tests {
             assert_eq!(cache_len(cx), 0, "catalog change must invalidate cache");
             let info = resolve_visual_glyph("python", GlyphVariant::Full, cx);
             assert_eq!(info.resolved_key, "file");
+            assert_eq!(info.accessible_name, "File");
             assert_eq!(info.fallback, Some(FallbackReason::AssetUnavailable));
+            assert_eq!(info.drawing.view_box, VIEW_BOX);
+            assert!(!info.drawing.shapes.is_empty());
         });
         view.update(cx, |host, cx| {
             host.key = "python";
@@ -673,9 +700,13 @@ mod tests {
                 Some(window),
                 cx,
             );
+            assert_eq!(cache_len(cx), 0, "catalog swap must invalidate cache");
             let info = resolve_visual_glyph("kubernetes", GlyphVariant::Compact, cx);
             assert_eq!(info.resolved_key, "deployment");
+            assert_eq!(info.accessible_name, "Deployment");
             assert_eq!(info.fallback, Some(FallbackReason::AssetMalformed));
+            assert_eq!(info.drawing.view_box, VIEW_BOX);
+            assert!(!info.drawing.shapes.is_empty());
         });
         view.update(cx, |host, cx| {
             host.key = "kubernetes";
@@ -687,7 +718,99 @@ mod tests {
             baseline_bounds.size
         );
 
-        // Restore default catalog.
+        // Restore default catalog and verify recovery.
+        cx.update(|window, cx| {
+            reset_catalog(Some(window), cx);
+            assert_eq!(cache_len(cx), 0);
+            let info = resolve_visual_glyph("python", GlyphVariant::Full, cx);
+            assert_eq!(info.resolved_key, "python");
+            assert_eq!(info.accessible_name, "Python file");
+            assert_eq!(info.fallback, None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn scale_factors_1x_and_2x_keep_identical_bounds_and_fallback_cleanly(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let measured = Rc::new(RefCell::new(None));
+        let measured_ref = Rc::clone(&measured);
+        let (view, cx) = cx.add_window_view(move |_, _| GlyphHost {
+            key: "terminal",
+            size: 40.0,
+            selected: false,
+            focused: false,
+            measured_node_bounds: measured_ref,
+        });
+
+        let expected_size = measured.borrow().expect("initial bounds measured").size;
+        assert_eq!(f32::from(expected_size.width), 56.0);
+        assert_eq!(f32::from(expected_size.height), 56.0);
+
+        let mut prev_cache_len = 0usize;
+        for (scale, expected_bucket) in [(1.0_f32, 48_u16), (2.0_f32, 96_u16)] {
+            cx.simulate_scale_factor_change(scale);
+            cx.run_until_parked();
+            let actual_scale = cx.update(|window, _| window.scale_factor());
+            assert_eq!(
+                actual_scale, scale,
+                "simulated scale factor should apply to test window"
+            );
+            assert_eq!(scale_bucket(40.0 * actual_scale), expected_bucket);
+
+            for key in ["terminal", "merge", "python", "kubernetes", "selection"] {
+                view.update(cx, |host, cx| {
+                    host.key = key;
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                assert_eq!(
+                    measured.borrow().expect("scaled bounds").size,
+                    expected_size,
+                    "logical node bounds drifted for `{key}` at {scale}x"
+                );
+            }
+
+            let after_scale_len = cx.read(cache_len);
+            assert!(
+                after_scale_len > prev_cache_len,
+                "expected distinct scale-bucketed cache entries at {scale}x (prev={prev_cache_len}, now={after_scale_len})"
+            );
+            prev_cache_len = after_scale_len;
+        }
+
+        // Verify removed & malformed asset fallbacks keep identical logical bounds at both 1x and 2x.
+        for scale in [1.0_f32, 2.0_f32] {
+            cx.simulate_scale_factor_change(scale);
+            cx.update(|window, cx| {
+                set_catalog(
+                    icons::default_catalog()
+                        .without_asset("python")
+                        .with_malformed_asset("kubernetes"),
+                    Some(window),
+                    cx,
+                );
+                let removed = resolve_visual_glyph("python", GlyphVariant::Full, cx);
+                assert_eq!(removed.resolved_key, "file");
+                assert_eq!(removed.fallback, Some(FallbackReason::AssetUnavailable));
+                let malformed = resolve_visual_glyph("kubernetes", GlyphVariant::Compact, cx);
+                assert_eq!(malformed.resolved_key, "deployment");
+                assert_eq!(malformed.fallback, Some(FallbackReason::AssetMalformed));
+            });
+            for key in ["python", "kubernetes"] {
+                view.update(cx, |host, cx| {
+                    host.key = key;
+                    host.selected = true;
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                assert_eq!(
+                    measured.borrow().expect("fallback scaled bounds").size,
+                    expected_size,
+                    "fallback bounds drifted for `{key}` at {scale}x"
+                );
+            }
+        }
+
         cx.update(|window, cx| {
             reset_catalog(Some(window), cx);
         });
@@ -695,9 +818,12 @@ mod tests {
 
     #[gpui_kit::test]
     fn direct_path_builder_paints_every_glyph_without_error(cx: &mut TestAppContext) {
-        cx.update(|cx| gpui_kit::init(cx));
+        cx.update(gpui_kit::init);
         let (_view, cx) = cx.add_window_view(|_, _| PathPaintHost);
-        cx.run_until_parked();
+        for scale in [1.0_f32, 2.0_f32] {
+            cx.simulate_scale_factor_change(scale);
+            cx.run_until_parked();
+        }
     }
 
     #[test]

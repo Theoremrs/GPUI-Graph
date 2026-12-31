@@ -5,7 +5,7 @@ use gpui_graph_history::icons::{
     GlyphProvenance, GlyphVariant, IconKind, IconLens, IconRequest, IconResolver, PathCommand,
     SubjectBinding, SvgPalette,
 };
-use gpui_graph_history::model::{Commit, Evidence, Link, Snapshot};
+use gpui_graph_history::model::{Commit, Evidence, Link, Provenance, Snapshot};
 
 const ACCEPTANCE_JSON: &str = include_str!("../fixtures/acceptance.json");
 const ZED_JSON: &str = include_str!("../fixtures/zed.json");
@@ -506,53 +506,73 @@ fn alias_normalization_is_exact_and_resolution_is_deterministic() {
     assert_eq!(partial.fallback, Some(FallbackReason::UnknownSubject));
 }
 
+fn make_commit(oid: &str, parents: &[&str], subject: &str) -> Commit {
+    Commit {
+        oid: oid.into(),
+        parents: parents.iter().map(|p| (*p).into()).collect(),
+        git_subject: subject.into(),
+        ..Commit::default()
+    }
+}
+
+fn make_link(source_id: &str, target_id: &str, relation: &str) -> Link {
+    Link {
+        source_id: source_id.into(),
+        target_id: target_id.into(),
+        relation: relation.into(),
+        ..Link::default()
+    }
+}
+
 #[test]
 fn commit_and_evidence_contract_functions_match_team_signatures_and_zed_fixture() {
-    let mut snapshot = Snapshot::default();
-    let mut root = Commit::default();
-    root.oid = "0000000000000000000000000000000000000001".into();
-    root.git_subject = "Initial commit".into();
+    let root = make_commit(
+        "0000000000000000000000000000000000000001",
+        &[],
+        "Initial commit",
+    );
+    let misleading_merge_title = make_commit(
+        "0000000000000000000000000000000000000002",
+        &[&root.oid],
+        "Merge handling for parser",
+    );
+    let real_merge = make_commit(
+        "0000000000000000000000000000000000000003",
+        &[&root.oid, &misleading_merge_title.oid],
+        "Combine branches",
+    );
+    let unverified_revert = make_commit(
+        "0000000000000000000000000000000000000004",
+        &[&real_merge.oid],
+        "Revert something maybe",
+    );
+    let verified_revert = make_commit(
+        "dd6f327c999ba111e38f967ff10c2e8de9cafa1a",
+        &[&unverified_revert.oid],
+        "Revert highlights (#48416)",
+    );
 
-    let mut misleading_merge_title = Commit::default();
-    misleading_merge_title.oid = "0000000000000000000000000000000000000002".into();
-    misleading_merge_title.parents = vec![root.oid.clone()];
-    misleading_merge_title.git_subject = "Merge handling for parser".into();
+    let ev_revert = Evidence {
+        id: "pr:48416".into(),
+        kind: "proposal".into(),
+        subject: "diff".into(),
+        commit: Some(verified_revert.oid.clone()),
+        ..Evidence::default()
+    };
+    let link_revert = make_link("pr:48416", "pr:48321", "reverts");
 
-    let mut real_merge = Commit::default();
-    real_merge.oid = "0000000000000000000000000000000000000003".into();
-    real_merge.parents = vec![root.oid.clone(), misleading_merge_title.oid.clone()];
-    real_merge.git_subject = "Combine branches".into();
-
-    let mut unverified_revert = Commit::default();
-    unverified_revert.oid = "0000000000000000000000000000000000000004".into();
-    unverified_revert.parents = vec![real_merge.oid.clone()];
-    unverified_revert.git_subject = "Revert something maybe".into();
-
-    let mut verified_revert = Commit::default();
-    verified_revert.oid = "dd6f327c999ba111e38f967ff10c2e8de9cafa1a".into();
-    verified_revert.parents = vec![unverified_revert.oid.clone()];
-    verified_revert.git_subject = "Revert highlights (#48416)".into();
-
-    let mut ev_revert = Evidence::default();
-    ev_revert.id = "pr:48416".into();
-    ev_revert.kind = "proposal".into();
-    ev_revert.subject = "diff".into();
-    ev_revert.commit = Some(verified_revert.oid.clone());
-
-    let mut link_revert = Link::default();
-    link_revert.source_id = "pr:48416".into();
-    link_revert.target_id = "pr:48321".into();
-    link_revert.relation = "reverts".into();
-
-    snapshot.commits = vec![
-        root.clone(),
-        misleading_merge_title.clone(),
-        real_merge.clone(),
-        unverified_revert.clone(),
-        verified_revert.clone(),
-    ];
-    snapshot.evidence = vec![ev_revert];
-    snapshot.links = vec![link_revert];
+    let snapshot = Snapshot {
+        commits: vec![
+            root.clone(),
+            misleading_merge_title.clone(),
+            real_merge.clone(),
+            unverified_revert.clone(),
+            verified_revert.clone(),
+        ],
+        evidence: vec![ev_revert],
+        links: vec![link_revert],
+        ..Snapshot::default()
+    };
 
     assert_eq!(icons::commit(&snapshot, &root), "terminal");
     assert_eq!(
@@ -568,12 +588,14 @@ fn commit_and_evidence_contract_functions_match_team_signatures_and_zed_fixture(
     let mut checked = 0usize;
     for case in zed["cases"].as_array().expect("cases") {
         for raw in case["evidence"].as_array().expect("evidence") {
-            let mut ev = Evidence::default();
-            ev.id = raw["id"].as_str().unwrap_or_default().into();
-            ev.kind = raw["kind"].as_str().unwrap_or_default().into();
-            ev.subject = raw["subject"].as_str().unwrap_or_default().into();
-            ev.status = raw["status"].as_str().unwrap_or_default().into();
-            ev.label = raw["label"].as_str().unwrap_or_default().into();
+            let ev = Evidence {
+                id: raw["id"].as_str().unwrap_or_default().into(),
+                kind: raw["kind"].as_str().unwrap_or_default().into(),
+                subject: raw["subject"].as_str().unwrap_or_default().into(),
+                status: raw["status"].as_str().unwrap_or_default().into(),
+                label: raw["label"].as_str().unwrap_or_default().into(),
+                ..Evidence::default()
+            };
             let resolved_key = icons::evidence(&ev);
             assert_eq!(
                 resolved_key, ev.subject,
@@ -637,11 +659,13 @@ fn annotated_tag_and_tag_ref_variants_resolve_to_tag() {
 #[test]
 fn resolve_evidence_handles_hyphenated_and_provenance_link_only_references() {
     for status in ["link_only", "link-only", "LINK-ONLY", "link only"] {
-        let mut ev = Evidence::default();
-        ev.id = "reference:99".into();
-        ev.kind = "reference".into();
-        ev.status = status.into();
-        ev.label = "Delta link".into();
+        let ev = Evidence {
+            id: "reference:99".into(),
+            kind: "reference".into(),
+            status: status.into(),
+            label: "Delta link".into(),
+            ..Evidence::default()
+        };
         let resolved = icons::resolve_evidence(&ev);
         assert_eq!(resolved.key, "reference");
         assert_eq!(
@@ -652,11 +676,16 @@ fn resolve_evidence_handles_hyphenated_and_provenance_link_only_references() {
     }
 
     // Provenance `content_available = false` also signals link-only reference cleanly.
-    let mut ev_prov = Evidence::default();
-    ev_prov.id = "reference:100".into();
-    ev_prov.kind = "reference".into();
-    ev_prov.label = "External passage".into();
-    ev_prov.provenance.content_available = false;
+    let ev_prov = Evidence {
+        id: "reference:100".into(),
+        kind: "reference".into(),
+        label: "External passage".into(),
+        provenance: Provenance {
+            content_available: false,
+            ..Provenance::default()
+        },
+        ..Evidence::default()
+    };
     let resolved_prov = icons::resolve_evidence(&ev_prov);
     assert_eq!(resolved_prov.key, "reference");
     assert_eq!(resolved_prov.fallback, None);
@@ -665,32 +694,29 @@ fn resolve_evidence_handles_hyphenated_and_provenance_link_only_references() {
 #[test]
 fn is_verified_reversal_delegates_to_model_authority() {
     let rev_oid = "0000000000000000000000000000000000000777";
-    let mut rev_commit = Commit::default();
-    rev_commit.oid = rev_oid.into();
-    rev_commit.parents = vec!["0000000000000000000000000000000000000776".into()];
-    rev_commit.git_subject = "Revert foo".into();
+    let rev_commit = make_commit(
+        rev_oid,
+        &["0000000000000000000000000000000000000776"],
+        "Revert foo",
+    );
 
     // Case 1: Evidence bound only via `landed_as` link (not `evidence.commit`) must agree with model.
-    let mut ev_landed_only = Evidence::default();
-    ev_landed_only.id = "pr:777".into();
-    ev_landed_only.kind = "proposal".into();
-    ev_landed_only.commit = None;
-
-    let mut link_landed = Link::default();
-    link_landed.source_id = "pr:777".into();
-    link_landed.target_id = format!("commit:{rev_oid}");
-    link_landed.relation = "landed_as".into();
-
-    let mut link_reverts = Link::default();
-    link_reverts.source_id = "pr:777".into();
-    link_reverts.target_id = "pr:776".into();
-    link_reverts.relation = "reverts".into();
-
-    let mut snap_landed = Snapshot::default();
-    snap_landed.id = "rev:landed-only".into();
-    snap_landed.commits = vec![rev_commit.clone()];
-    snap_landed.evidence = vec![ev_landed_only];
-    snap_landed.links = vec![link_landed, link_reverts];
+    let ev_landed_only = Evidence {
+        id: "pr:777".into(),
+        kind: "proposal".into(),
+        commit: None,
+        ..Evidence::default()
+    };
+    let mut snap_landed = Snapshot {
+        id: "rev:landed-only".into(),
+        commits: vec![rev_commit.clone()],
+        evidence: vec![ev_landed_only],
+        links: vec![
+            make_link("pr:777", &format!("commit:{rev_oid}"), "landed_as"),
+            make_link("pr:777", "pr:776", "reverts"),
+        ],
+        ..Snapshot::default()
+    };
     snap_landed.rebuild_index();
 
     assert_eq!(
@@ -700,21 +726,19 @@ fn is_verified_reversal_delegates_to_model_authority() {
     );
 
     // Case 2: Direct `evidence.commit` + `reverts` link must agree with model.
-    let mut ev_direct = Evidence::default();
-    ev_direct.id = "pr:778".into();
-    ev_direct.kind = "proposal".into();
-    ev_direct.commit = Some(rev_oid.into());
-
-    let mut link_direct_revert = Link::default();
-    link_direct_revert.source_id = "pr:778".into();
-    link_direct_revert.target_id = "pr:776".into();
-    link_direct_revert.relation = "reverts".into();
-
-    let mut snap_direct = Snapshot::default();
-    snap_direct.id = "rev:direct".into();
-    snap_direct.commits = vec![rev_commit.clone()];
-    snap_direct.evidence = vec![ev_direct];
-    snap_direct.links = vec![link_direct_revert];
+    let ev_direct = Evidence {
+        id: "pr:778".into(),
+        kind: "proposal".into(),
+        commit: Some(rev_oid.into()),
+        ..Evidence::default()
+    };
+    let mut snap_direct = Snapshot {
+        id: "rev:direct".into(),
+        commits: vec![rev_commit.clone()],
+        evidence: vec![ev_direct],
+        links: vec![make_link("pr:778", "pr:776", "reverts")],
+        ..Snapshot::default()
+    };
     snap_direct.rebuild_index();
 
     assert!(snap_direct.is_verified_revert(rev_oid));

@@ -19,8 +19,8 @@ use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla,
     InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ParentElement as _,
-    PathBuilder, Pixels, Point, SharedString, StatefulInteractiveElement as _, Style, Styled as _,
-    Window, div, point, prelude::FluentBuilder as _, px, relative, rems, size,
+    PathBuilder, Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, Style,
+    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative, rems, size,
 };
 
 use crate::ports::{SharedFrame, canvas_rect};
@@ -675,6 +675,7 @@ fn wire_label(spec: &WireSpec, max_width: Option<Pixels>, palette: &CanvasPalett
             "gwb-wire-label-{}",
             spec.connection_id.as_str()
         )))
+        .role(Role::Label)
         .aria_label(text.clone())
         .gap(rems(0.25))
         .px(rems(0.4375))
@@ -714,6 +715,7 @@ fn unresolved_label(link: &UnresolvedLink, palette: &CanvasPalette) -> AnyElemen
             "gwb-wire-unavailable-{}",
             link.connection_id.as_str()
         )))
+        .role(Role::Status)
         .aria_label(link.reason.clone())
         .gap(rems(0.25))
         .px(rems(0.25))
