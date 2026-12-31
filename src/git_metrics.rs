@@ -91,6 +91,25 @@ struct ColdObservation {
     memory: MemorySample,
 }
 
+fn require_complete_index(
+    coverage: Option<&gpui_graph_history::local::IndexCoverage>,
+    commits: usize,
+) -> Result<(), String> {
+    let Some(coverage) = coverage else {
+        return Err("the background path index never started".into());
+    };
+    if !coverage.complete
+        || coverage.canceled
+        || coverage.indexed_commits != commits
+        || coverage.total_commits != Some(commits)
+    {
+        return Err(format!(
+            "incomplete benchmark snapshot ({commits} commits, path index {coverage:?})"
+        ));
+    }
+    Ok(())
+}
+
 struct BenchStudio {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
@@ -282,6 +301,9 @@ pub fn measure(
 
     // Stage 2: continue stepping background tasks to observe full commit ancestry completion
     // separately from full background indexing (changed-path index) completion.
+    // Headless Metal draws the window but has no OS frame callback. Deliver it
+    // after recording the first frame so deferred repository work actually runs.
+    studio.with_window(|_, window, cx| window.simulate_next_frame(cx));
     let initial_commits = cold_obs.as_ref().map_or(0, |c| c.commits_loaded);
     let mut full_commits_obs: Option<(f64, f64, f64, usize, usize, MemorySample)> = None;
 
@@ -316,13 +338,14 @@ pub fn measure(
     let full_thread_cpu_ms = c_full.thread_elapsed_since(c_open).as_secs_f64() * 1000.0;
     let full_process_cpu_ms = c_full.process_elapsed_since(c_open).as_secs_f64() * 1000.0;
 
-    let (load_error, snapshot_arc, mounted_after_full) = studio.cx.update(|cx| {
+    let (load_error, snapshot_arc, mounted_after_full, coverage) = studio.cx.update(|cx| {
         let app = studio.app.read(cx);
         let source_id = app.git.location.source.clone();
         (
             app.git.error.clone(),
             app.git.source_arc(&source_id),
             app.graph.mounted(),
+            app.git.path_coverage(&source_id).cloned(),
         )
     });
     if let Some(err) = load_error {
@@ -335,6 +358,7 @@ pub fn measure(
         )
     })?;
 
+    require_complete_index(coverage.as_ref(), snapshot.commits.len())?;
     let cold_obs = cold_obs.unwrap_or(ColdObservation {
         open_to_data_ms: full_wall_ms,
         first_frame_render_ms: 0.0,
@@ -1136,4 +1160,28 @@ fn measure_range_expansion(
         "expand": expand_timing.to_json(),
         "collapse": collapse_timing.to_json(),
     })
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use gpui_graph_history::local::IndexCoverage;
+
+    #[test]
+    fn a_neighborhood_or_incomplete_path_index_is_not_a_full_run() {
+        let mut coverage = IndexCoverage {
+            indexed_commits: 251,
+            total_commits: Some(251),
+            complete: true,
+            ..Default::default()
+        };
+        assert!(require_complete_index(None, 250).is_err());
+        assert!(require_complete_index(Some(&coverage), 250).is_err());
+        assert!(require_complete_index(Some(&coverage), 251).is_ok());
+        coverage.complete = false;
+        assert!(require_complete_index(Some(&coverage), 251).is_err());
+        coverage.complete = true;
+        coverage.canceled = true;
+        assert!(require_complete_index(Some(&coverage), 251).is_err());
+    }
 }
