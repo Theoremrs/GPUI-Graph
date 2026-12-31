@@ -85,6 +85,8 @@ fn raw_git(repo_dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.arg("--no-pager")
         .arg("--no-optional-locks")
+        .arg("--no-replace-objects")
+        .env("GIT_NO_LAZY_FETCH", "1")
         .arg("-C")
         .arg(repo_dir)
         .args(args);
@@ -170,10 +172,10 @@ fn check_repo_parity(
     for c in &window.commits {
         let ci = pos[c.oid.as_str()];
         for p in &c.parents {
-            if let Some(&pi) = pos.get(p.as_str()) {
-                if pi >= ci {
-                    topo_violations += 1;
-                }
+            if let Some(&pi) = pos.get(p.as_str())
+                && pi >= ci
+            {
+                topo_violations += 1;
             }
         }
     }
@@ -293,11 +295,11 @@ fn run_synthetic_agent_stress(limit: usize) -> Result<ParityReport, String> {
          [TEST DATA]\n\n",
     );
 
-    let mut mark_id = 2usize;
     let mut main_tip = 1usize;
     let mut forks: Vec<usize> = Vec::new();
 
     for agent in 1..=1000usize {
+        let mark_id = agent + 1;
         let ts = 1700000000 + agent * 30;
         let msg = format!("[TEST DATA] agent-{agent:04} step");
         if agent % 12 == 0 && !forks.is_empty() {
@@ -349,7 +351,6 @@ fn run_synthetic_agent_stress(limit: usize) -> Result<ParityReport, String> {
             ));
             main_tip = mark_id;
         }
-        mark_id += 1;
     }
 
     let mut import_cmd = Command::new("git");

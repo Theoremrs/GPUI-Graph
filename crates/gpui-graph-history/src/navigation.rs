@@ -1017,7 +1017,7 @@ mod tests {
                 &key,
                 |k| k == key,
                 vec![],
-                &[ancestor.clone()],
+                std::slice::from_ref(&ancestor),
                 |k| k == key
             ),
             RefreshOutcome::Preserved
@@ -1029,7 +1029,7 @@ mod tests {
                 &key,
                 |_| false,
                 vec!["refs/heads/feature".into()],
-                &[ancestor.clone()],
+                std::slice::from_ref(&ancestor),
                 |k| k == ancestor
             ),
             RefreshOutcome::OutsideCurrentHistory {
