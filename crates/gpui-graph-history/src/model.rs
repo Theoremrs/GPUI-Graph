@@ -401,10 +401,13 @@ impl Evidence {
         EventTimeKind::parse(&self.at_kind)
     }
 
-    /// Returns the recorded timestamp if known and non-empty.
+    /// Returns the recorded timestamp if known, non-empty, and parseable.
     pub fn timestamp(&self) -> Option<&str> {
         let trimmed = self.at.trim();
-        if trimmed.is_empty() || !self.event_time_kind().is_known() {
+        if trimmed.is_empty()
+            || !self.event_time_kind().is_known()
+            || parse_timestamp_epoch(trimmed).is_none()
+        {
             None
         } else {
             Some(trimmed)
@@ -976,17 +979,72 @@ impl Snapshot {
         seen.into_iter().filter_map(|id| self.passage(id)).collect()
     }
 
-    /// Returns true if an explicit verified `reverts` evidence relationship identifies `oid` as a reversal.
+    /// Returns true if an accessible, explicit verified `reverts` evidence relationship
+    /// identifies `oid` as a reversal. Restricted sources, records, or links never qualify.
     pub fn is_verified_revert(&self, oid: &str) -> bool {
+        if !self.source.visibility.is_accessible() {
+            return false;
+        }
         let key = commit_key(oid);
-        for ev in self.evidence_for_commit(oid) {
-            if ev.commit.as_deref() == Some(oid)
-                && self.links_from(&ev.id).iter().any(|l| l.is_reversion())
+
+        // Direct accessible `commit:<oid> --reverts--> ...` link.
+        if self
+            .links
+            .iter()
+            .any(|l| l.visibility.is_accessible() && l.source_id == key && l.is_reversion())
+        {
+            return true;
+        }
+
+        // Collect accessible evidence IDs bound to `oid` via `evidence.commit` or
+        // accessible `landed_as` / `identifies` links (including 1-hop `pr -> result -> commit`).
+        let mut bound_ids: Vec<&str> = Vec::new();
+        for ev in &self.evidence {
+            if ev.visibility.is_accessible()
+                && ev.commit.as_deref() == Some(oid)
+                && !bound_ids.contains(&ev.id.as_str())
             {
-                return true;
+                bound_ids.push(ev.id.as_str());
             }
         }
-        self.links_from(&key).iter().any(|l| l.is_reversion())
+        for link in &self.links {
+            if !link.visibility.is_accessible()
+                || link.target_id != key
+                || !matches!(
+                    link.relation_kind(),
+                    RelationKind::LandedAs | RelationKind::Identifies
+                )
+            {
+                continue;
+            }
+            if self
+                .record(&link.source_id)
+                .is_none_or(|ev| ev.visibility.is_accessible())
+                && !bound_ids.contains(&link.source_id.as_str())
+            {
+                bound_ids.push(link.source_id.as_str());
+            }
+        }
+        let initial_len = bound_ids.len();
+        for link in &self.links {
+            if !link.visibility.is_accessible() || link.relation_kind() != RelationKind::LandedAs {
+                continue;
+            }
+            if bound_ids[..initial_len].contains(&link.target_id.as_str())
+                && self
+                    .record(&link.source_id)
+                    .is_none_or(|ev| ev.visibility.is_accessible())
+                && !bound_ids.contains(&link.source_id.as_str())
+            {
+                bound_ids.push(link.source_id.as_str());
+            }
+        }
+
+        self.links.iter().any(|l| {
+            l.visibility.is_accessible()
+                && l.is_reversion()
+                && bound_ids.contains(&l.source_id.as_str())
+        })
     }
 
     /// Collects the cycle-safe decision neighborhood around `anchor_key`.
@@ -1740,5 +1798,223 @@ mod tests {
                 assert!(pos[p.as_str()] < idx);
             }
         }
+    }
+
+    #[test]
+    fn parse_timestamp_epoch_handles_offsets_compact_offsets_and_rejects_malformed() {
+        let utc = parse_timestamp_epoch("2026-11-23T10:00:00Z").unwrap();
+        assert_eq!(parse_timestamp_epoch("2026-11-23T10:00:00.500Z"), Some(utc));
+        assert_eq!(
+            parse_timestamp_epoch("2026-11-23T05:00:00-05:00"),
+            Some(utc)
+        );
+        assert_eq!(
+            parse_timestamp_epoch("2026-11-23T12:00:00+02:00"),
+            Some(utc)
+        );
+        assert_eq!(parse_timestamp_epoch("2026-11-23T05:00:00-0500"), Some(utc));
+        assert_eq!(parse_timestamp_epoch("2026-11-23T12:00:00+0200"), Some(utc));
+        assert_eq!(parse_timestamp_epoch(&utc.to_string()), Some(utc));
+        assert!(parse_timestamp_epoch("2024-02-29T00:00:00Z").is_some());
+        assert_eq!(parse_timestamp_epoch("2023-02-29T00:00:00Z"), None);
+        assert_eq!(parse_timestamp_epoch("not-a-timestamp"), None);
+        assert_eq!(parse_timestamp_epoch(""), None);
+    }
+
+    #[test]
+    fn import_rejects_nested_forbidden_delta_fields_and_malformed_timestamps_and_stale_passages() {
+        let oid = "9bf75d543485f1778362fedf27faf245146da531";
+        let blob = "073283f76a3677e11f1c6dbfa5c2415e09eb859c";
+        let mut target = Snapshot::new(
+            "local:strict",
+            "acme/strict",
+            "Strict",
+            oid,
+            "refs/heads/main",
+            vec![sample_commit(oid, &[], "2026-11-23T10:00:00Z")],
+        )
+        .unwrap();
+
+        // 1. Nested forbidden Delta fields inside object and array must be rejected.
+        let nested_obj = r#"{
+            "format": "gpui-graph.evidence.v1",
+            "repository": "acme/strict",
+            "evidence": [{
+                "id": "reference:delta1",
+                "kind": "reference",
+                "label": "Delta ref",
+                "status": "link_only",
+                "at_kind": "unknown",
+                "source": "https://example.invalid/pr/1",
+                "meta": { "join_token": "secret-nested", "inferred_machine": "mac-mini" }
+            }],
+            "links": [],
+            "passages": []
+        }"#;
+        assert!(matches!(
+            parse_and_validate_local_evidence_import(nested_obj, &target),
+            Err(ImportError::ForbiddenPrivateField { .. })
+        ));
+
+        let nested_arr = r#"{
+            "format": "gpui-graph.evidence.v1",
+            "repository": "acme/strict",
+            "evidence": [{
+                "id": "reference:delta2",
+                "kind": "reference",
+                "label": "Delta ref",
+                "status": "link_only",
+                "at_kind": "unknown",
+                "source": "https://example.invalid/pr/1",
+                "items": [{ "nested": { "private_title": "secret" } }]
+            }],
+            "links": [],
+            "passages": []
+        }"#;
+        assert!(matches!(
+            parse_and_validate_local_evidence_import(nested_arr, &target),
+            Err(ImportError::ForbiddenPrivateField { .. })
+        ));
+
+        // 2. Malformed timestamp on import must be rejected, and Evidence::timestamp() never treats malformed text as valid.
+        let bad_ts = r#"{
+            "format": "gpui-graph.evidence.v1",
+            "repository": "acme/strict",
+            "evidence": [{
+                "id": "pr:badts",
+                "kind": "proposal",
+                "label": "Bad ts",
+                "at": "not-a-timestamp",
+                "at_kind": "merged"
+            }],
+            "links": [],
+            "passages": []
+        }"#;
+        assert!(
+            parse_and_validate_local_evidence_import(bad_ts, &target).is_err(),
+            "malformed non-empty timestamp must fail validation"
+        );
+
+        let manual_bad_ts = Evidence {
+            id: "pr:manual-badts".into(),
+            at: "not-a-timestamp".into(),
+            at_kind: "merged".into(),
+            ..Default::default()
+        };
+        assert_eq!(manual_bad_ts.timestamp(), None);
+        let ordered = order_anchored_events(&[&manual_bad_ts]);
+        assert!(ordered.timed.is_empty());
+        assert_eq!(ordered.unknown_time.len(), 1);
+
+        // 3. Stale observation_version v1 must NOT downgrade newer v2 passage.
+        let p_v2 = format!(
+            r#"{{
+            "format": "gpui-graph.evidence.v1",
+            "repository": "acme/strict",
+            "observation_version": 2,
+            "evidence": [],
+            "links": [],
+            "passages": [{{
+                "id": "code:p1",
+                "oid": "{oid}",
+                "blob": "{blob}",
+                "path": "src/lib.rs",
+                "lines_inclusive": [1, 5],
+                "summary": "v2 summary",
+                "content": "fn v2() {{}}"
+            }}]
+        }}"#
+        );
+        let p_v1 = p_v2
+            .replace("\"observation_version\": 2", "\"observation_version\": 1")
+            .replace("v2 summary", "stale v1 summary")
+            .replace("fn v2()", "fn v1()");
+        let imp_v2 = parse_and_validate_local_evidence_import(&p_v2, &target).unwrap();
+        target.apply_imported_evidence(imp_v2).unwrap();
+        let gen_after_v2 = target.generation;
+
+        let imp_v1 = parse_and_validate_local_evidence_import(&p_v1, &target).unwrap();
+        target.apply_imported_evidence(imp_v1).unwrap();
+        assert_eq!(target.passage("code:p1").unwrap().summary, "v2 summary");
+        assert_eq!(
+            target.passage("code:p1").unwrap().content.as_deref(),
+            Some("fn v2() {}")
+        );
+        assert_eq!(target.generation, gen_after_v2);
+    }
+
+    #[test]
+    fn is_verified_revert_enforces_visibility_and_supports_landed_as_links() {
+        let rev_oid = "7".repeat(40);
+        let parent_oid = "6".repeat(40);
+        let c = sample_commit(&rev_oid, &[&parent_oid], "2026-11-23T10:00:00Z");
+
+        // 1. Restricted evidence + restricted link must NOT leak as verified revert.
+        let mut restricted_snap = Snapshot {
+            id: "vis:rev".into(),
+            commits: vec![c.clone()],
+            evidence: vec![Evidence {
+                id: "pr:500".into(),
+                kind: "proposal".into(),
+                commit: Some(rev_oid.clone()),
+                visibility: VisibilityScope::Restricted,
+                ..Default::default()
+            }],
+            links: vec![Link {
+                source_id: "pr:500".into(),
+                target_id: "pr:499".into(),
+                relation: "reverts".into(),
+                visibility: VisibilityScope::Restricted,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        restricted_snap.rebuild_index();
+        assert!(!restricted_snap.is_verified_revert(&rev_oid));
+
+        // 2. Accessible evidence + restricted reverts link must still return false.
+        restricted_snap.evidence[0].visibility = VisibilityScope::Public;
+        assert!(!restricted_snap.is_verified_revert(&rev_oid));
+
+        // 3. Restricted evidence + accessible reverts link must still return false.
+        restricted_snap.evidence[0].visibility = VisibilityScope::Restricted;
+        restricted_snap.links[0].visibility = VisibilityScope::Public;
+        assert!(!restricted_snap.is_verified_revert(&rev_oid));
+
+        // 4. Accessible evidence bound ONLY via `landed_as` link (commit: None) returns true.
+        let mut landed_as_snap = Snapshot {
+            id: "rev:landed-as".into(),
+            commits: vec![c],
+            evidence: vec![Evidence {
+                id: "pr:777".into(),
+                kind: "proposal".into(),
+                commit: None,
+                visibility: VisibilityScope::Public,
+                ..Default::default()
+            }],
+            links: vec![
+                Link {
+                    source_id: "pr:777".into(),
+                    target_id: commit_key(&rev_oid),
+                    relation: "landed_as".into(),
+                    visibility: VisibilityScope::Public,
+                    ..Default::default()
+                },
+                Link {
+                    source_id: "pr:777".into(),
+                    target_id: "pr:776".into(),
+                    relation: "reverts".into(),
+                    visibility: VisibilityScope::Public,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        landed_as_snap.rebuild_index();
+        assert!(landed_as_snap.is_verified_revert(&rev_oid));
+
+        // 5. Revoking the entire source returns false immediately.
+        landed_as_snap.source.visibility = VisibilityScope::Restricted;
+        assert!(!landed_as_snap.is_verified_revert(&rev_oid));
     }
 }

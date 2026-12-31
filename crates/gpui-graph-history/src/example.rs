@@ -385,19 +385,33 @@ fn build_case_snapshot(
         });
     }
 
-    // Filter out any evidence/links/passages tied to the hidden replay tip.
-    let hidden_key = hidden_oid.map(commit_key);
+    // Filter out any evidence, passages, and links tied to the hidden replay tip.
+    let mut withheld_keys: HashSet<String> = HashSet::new();
+    if let Some(hidden) = hidden_oid {
+        withheld_keys.insert(commit_key(hidden));
+        for p in all_passages {
+            if p.oid == hidden {
+                withheld_keys.insert(p.id.clone());
+            }
+        }
+    }
 
-    let evidence: Vec<Evidence> = case
-        .evidence
-        .iter()
-        .filter(|e| {
-            hidden_oid.is_none_or(|hidden| {
-                e.commit.as_deref() != Some(hidden) && e.reviewed_tip.as_deref() != Some(hidden)
-            })
-        })
-        .map(convert_evidence)
-        .collect();
+    let mut evidence: Vec<Evidence> = Vec::with_capacity(case.evidence.len());
+    for raw_e in &case.evidence {
+        let is_withheld = hidden_oid.is_some_and(|hidden| {
+            raw_e.commit.as_deref() == Some(hidden)
+                || raw_e.reviewed_tip.as_deref() == Some(hidden)
+                || raw_e
+                    .passage
+                    .as_deref()
+                    .is_some_and(|pid| withheld_keys.contains(pid))
+        });
+        if is_withheld {
+            withheld_keys.insert(raw_e.id.clone());
+        } else {
+            evidence.push(convert_evidence(raw_e));
+        }
+    }
     let evidence_ids: HashSet<&str> = evidence.iter().map(|e| e.id.as_str()).collect();
 
     let passages = collect_case_passages(all_passages, &commit_ids, &evidence, meta.oid_format)?;
@@ -405,10 +419,7 @@ fn build_case_snapshot(
 
     let mut links = Vec::with_capacity(case.links.len());
     for raw_l in &case.links {
-        if hidden_key
-            .as_deref()
-            .is_some_and(|hk| raw_l.source_id == hk || raw_l.target_id == hk)
-        {
+        if withheld_keys.contains(&raw_l.source_id) || withheld_keys.contains(&raw_l.target_id) {
             continue;
         }
         let _ = RelationKind::parse_strict(&raw_l.relation, &raw_l.source_id, &raw_l.target_id)?;
@@ -1011,5 +1022,46 @@ mod tests {
                 GraphError::EvidenceParentLinkForbidden { .. }
             ))
         ));
+    }
+
+    #[test]
+    fn replay_withholds_links_and_passages_referencing_withheld_evidence() {
+        let mut zed_val: serde_json::Value =
+            serde_json::from_str(ZED_FIXTURE_JSON).expect("valid bundled json");
+        zed_val["cases"][0]["evidence"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "pr:67320",
+                "kind": "proposal",
+                "label": "Match selection colors",
+                "subject": "selection",
+                "status": "merged",
+                "summary": "Dependent on tip_after",
+                "at": "2026-11-23T11:30:55Z",
+                "at_kind": "merged",
+                "source": "https://github.com/zed-industries/zed/pull/67320",
+                "commit": TIP_AFTER
+            }));
+        zed_val["cases"][0]["links"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "source_id": "pr:67320",
+                "relation": "mentions",
+                "target_id": "issue:61299",
+                "evidence_url": "https://github.com/zed-industries/zed/pull/67320"
+            }));
+        let mutated = serde_json::to_string(&zed_val).unwrap();
+
+        let before = parse_fixture_json(&mutated, false)
+            .expect("before replay must cleanly withhold links referencing withheld evidence");
+        assert_eq!(before[0].record("pr:67320"), None);
+        assert!(before[0].links_from("pr:67320").is_empty());
+
+        let after = parse_fixture_json(&mutated, true)
+            .expect("after replay must include pr:67320 and its link");
+        assert!(after[0].record("pr:67320").is_some());
+        assert_eq!(after[0].links_from("pr:67320").len(), 1);
     }
 }

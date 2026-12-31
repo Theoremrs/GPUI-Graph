@@ -5,7 +5,7 @@ use super::graph::DirectedLink;
 use super::types::{
     DecisionStatus, EventTimeKind, EvidenceKind, GraphError, ImportError,
     LOCAL_EVIDENCE_IMPORT_FORMAT_V1, ObjectFormat, OriginKind, PassageContentState, PassageSide,
-    Provenance, RawPath, RelationKind, VisibilityScope, strip_commit_key,
+    Provenance, RawPath, RelationKind, VisibilityScope, parse_timestamp_epoch, strip_commit_key,
 };
 use super::{Closure, Evidence, Link, Passage, Snapshot};
 
@@ -222,7 +222,7 @@ struct RawImportEvidence {
     #[serde(default)]
     merged_at: Option<String>,
     #[serde(default)]
-    closure: Option<Closure>,
+    closure: Option<RawImportClosure>,
     #[serde(default)]
     reviewed_tip: Option<String>,
     #[serde(default)]
@@ -261,6 +261,18 @@ struct RawImportLink {
 }
 
 #[derive(Deserialize)]
+struct RawImportClosure {
+    pr: u64,
+    date: String,
+    actor: String,
+    url: String,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
 struct RawImportPassage {
     id: String,
     oid: String,
@@ -281,6 +293,8 @@ struct RawImportPassage {
     text_version: Option<String>,
     #[serde(default)]
     content: Option<String>,
+    #[serde(default)]
+    observation_version: Option<u64>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -293,16 +307,72 @@ fn default_import_provider() -> String {
     "local-import".to_string()
 }
 
+fn is_forbidden_field_name(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    FORBIDDEN_PRIVATE_FIELDS.iter().any(|&f| f == lower)
+}
+
+fn check_forbidden_value(
+    record_id: &str,
+    prefix: &str,
+    value: &serde_json::Value,
+) -> Result<(), ImportError> {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let path = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                if is_forbidden_field_name(k) {
+                    return Err(ImportError::ForbiddenPrivateField {
+                        record_id: record_id.to_string(),
+                        field: path,
+                    });
+                }
+                check_forbidden_value(record_id, &path, v)?;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                let path = format!("{prefix}[{idx}]");
+                check_forbidden_value(record_id, &path, item)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn check_forbidden_fields(
     record_id: &str,
     extra: &BTreeMap<String, serde_json::Value>,
 ) -> Result<(), ImportError> {
-    for key in extra.keys() {
-        let lower = key.to_ascii_lowercase();
-        if FORBIDDEN_PRIVATE_FIELDS.iter().any(|&f| f == lower) {
+    for (key, value) in extra {
+        if is_forbidden_field_name(key) {
             return Err(ImportError::ForbiddenPrivateField {
                 record_id: record_id.to_string(),
                 field: key.clone(),
+            });
+        }
+        check_forbidden_value(record_id, key, value)?;
+    }
+    Ok(())
+}
+
+fn validate_optional_timestamp(
+    record_id: &str,
+    field: &'static str,
+    raw: Option<&str>,
+) -> Result<(), ImportError> {
+    if let Some(value) = raw {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() && parse_timestamp_epoch(trimmed).is_none() {
+            return Err(ImportError::InvalidTimestamp {
+                record_id: record_id.to_string(),
+                field,
+                value: value.to_string(),
             });
         }
     }
@@ -388,8 +458,26 @@ fn build_imported_evidence_record(
         });
     }
     check_forbidden_fields(&raw.id, &raw.extra)?;
+    let closure = match raw.closure {
+        Some(c) => {
+            check_forbidden_fields(&raw.id, &c.extra)?;
+            validate_optional_timestamp(&raw.id, "evidence.closure.date", Some(&c.date))?;
+            Some(Closure {
+                pr: c.pr,
+                date: c.date,
+                actor: c.actor,
+                url: c.url,
+                reason: c.reason,
+            })
+        }
+        None => None,
+    };
     validate_optional_oid("evidence.commit", raw.commit.as_deref(), format)?;
     validate_optional_oid("evidence.reviewed_tip", raw.reviewed_tip.as_deref(), format)?;
+    validate_optional_timestamp(&raw.id, "evidence.at", raw.at.as_deref())?;
+    validate_optional_timestamp(&raw.id, "evidence.opened_at", raw.opened_at.as_deref())?;
+    validate_optional_timestamp(&raw.id, "evidence.closed_at", raw.closed_at.as_deref())?;
+    validate_optional_timestamp(&raw.id, "evidence.merged_at", raw.merged_at.as_deref())?;
 
     let at = raw.at.unwrap_or_default();
     let at_kind = raw.at_kind.unwrap_or_else(|| {
@@ -467,7 +555,7 @@ fn build_imported_evidence_record(
         opened_at: raw.opened_at,
         closed_at: raw.closed_at,
         merged_at: raw.merged_at,
-        closure: raw.closure,
+        closure,
         reviewed_tip: raw.reviewed_tip,
         excerpt: raw.excerpt,
         passage: raw.passage,
@@ -528,6 +616,7 @@ fn build_imported_passage(
     };
     let is_partial = !in_window || !has_content;
     let raw_path = Some(RawPath::from_utf8(raw.path.clone()));
+    let version = raw.observation_version.unwrap_or(bundle_version);
 
     let passage = Passage {
         id: raw.id,
@@ -555,7 +644,7 @@ fn build_imported_passage(
             content_available: has_content && in_window,
             missing_reason: (!has_content || !in_window)
                 .then(|| "Passage content unavailable at original revision.".to_string()),
-            observation_version: bundle_version,
+            observation_version: version,
         },
     };
     Ok((passage, is_partial))
@@ -768,7 +857,9 @@ pub fn apply_imported_evidence(
 
     for passage in imported.passages {
         if let Some(existing) = target.passages.iter_mut().find(|p| p.id == passage.id) {
-            if *existing != passage {
+            if passage.provenance.observation_version >= existing.provenance.observation_version
+                && *existing != passage
+            {
                 *existing = passage;
                 changed = true;
             }
