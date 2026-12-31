@@ -17,6 +17,10 @@ mod collect;
 mod delta;
 #[path = "../src/fixture.rs"]
 mod fixture;
+#[path = "fleet/git_accessibility.rs"]
+mod git_accessibility;
+#[path = "../src/git_art.rs"]
+mod git_art;
 #[path = "../src/hardware.rs"]
 mod hardware;
 #[path = "../src/history.rs"]
@@ -25,6 +29,8 @@ mod history;
 mod host;
 #[path = "../src/live.rs"]
 mod live;
+#[path = "fleet/local_workspace.rs"]
+mod local_workspace;
 #[allow(dead_code)]
 #[path = "../src/look.rs"]
 mod look;

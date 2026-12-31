@@ -68,12 +68,12 @@ impl FleetHost {
                     if self.history().is_some() {
                         "History"
                     } else {
-                        "Fleet"
+                        "Machines"
                     }
                     .into(),
                 )
                 .icon(IconName::ArrowLeft)
-                .tooltip("Back to the fleet")
+                .tooltip("Back to the Compute overview")
                 .on_click(cx.listener(|host, _, _, cx| host.open(View::Fleet, cx))),
             )
             .when(run.is_some(), |trail| {
