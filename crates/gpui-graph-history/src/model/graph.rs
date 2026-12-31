@@ -372,6 +372,9 @@ fn direct_neighbors(snapshot: &Snapshot, key: &str) -> Vec<String> {
 /// Explains the gap when a proposal lacks a matching in-window commit, listing only verified destinations (§3).
 pub fn proposal_commit_gap(snapshot: &Snapshot, evidence_id: &str) -> Option<ProposalCommitGap> {
     let ev = snapshot.record(evidence_id)?;
+    if ev.evidence_kind() != super::EvidenceKind::Proposal {
+        return None;
+    }
     let explanation = match ev.commit.as_deref() {
         None => format!(
             "Record '{}' ({}) has no landed commit in this source.",

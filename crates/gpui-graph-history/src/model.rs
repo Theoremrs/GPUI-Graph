@@ -1468,6 +1468,7 @@ mod tests {
         });
         snap.rebuild_index();
 
+        assert!(proposal_commit_gap(&snap, "issue:10").is_none());
         let gap11 = proposal_commit_gap(&snap, "pr:11").expect("closed PR lacks commit");
         assert!(gap11.explanation.contains("pr:11"));
         assert_eq!(gap11.verified_destinations, vec!["issue:10"]);

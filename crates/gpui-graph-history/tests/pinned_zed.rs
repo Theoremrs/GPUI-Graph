@@ -11,13 +11,21 @@ const PIN: &str = "a83ce67129ca2ba66addf5f5707cd2aa775f9f5b";
 fn full_snapshot_has_exact_ordered_ancestry_and_keeps_proposals_separate() {
     let root = PathBuf::from(std::env::var_os("ZED_REPOSITORY").expect("set ZED_REPOSITORY"));
     let repo = Repository::open(&root).unwrap();
-    assert!(!repo.is_shallow());
+    let boundaries = repo.boundaries().unwrap();
+    assert!(!boundaries.is_shallow && boundaries.shallow_roots.is_empty());
+    assert!(!boundaries.is_partial_clone);
+    assert!(boundaries.replace_refs.is_empty());
     let snapshot = repo.snapshot(Some(PIN), None).unwrap();
     assert_eq!(snapshot.tip, PIN);
     assert_eq!(snapshot.commits.len(), 41_356);
     assert!(snapshot.boundary_parents.is_empty());
     let oracle = Command::new("git")
         .current_dir(root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["--no-replace-objects", "rev-list", "--parents", PIN])
         .output()
         .unwrap();
