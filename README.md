@@ -2,10 +2,9 @@
 
 Build native graphs in Rust. [gpui-graph](crates/gpui-graph) stores typed objects, relationships and placements. [gpui-graph-canvas](crates/gpui-graph-canvas) measures ports, routes wires and handles selection, dragging, zoom, menus and keyboard focus the way [React Flow](https://reactflow.dev) does. Start with [two nodes and a wire](crates/gpui-graph-canvas/examples/two_nodes.rs) or see how Fleet supplies its own cards and behavior.
 
-## Fleet, the sample app
+Gpui Graph
 
-**The build server is nearly out of memory. Did the index rebuild finish, and can the tests run somewhere else?**
-
+Machine management
 Follow a run from its machine to its conversation. Switch to History to see where two checkouts meet, which revision was reported and where the evidence stops. Preview the next job against every machine. The [recorder](src/film.rs), [regression tests](tests/fleet.rs) and window verifier replay the same [pointer and keyboard journey](src/story.rs).
 
 [Watch the 23-second walkthrough](docs/Fleet-Walkthrough.mp4) · [View the placement still](docs/placement.png) · [Connect your machines](docs/live-data.md)
